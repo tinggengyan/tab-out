@@ -117,6 +117,38 @@ try {
   assert.deepEqual(outside, [], 'search loaded nothing from the network');
   pass('5 no network requests while searching bookmarks and history');
 
+  // Closing drops the query and all cached data, including a "no matches" message.
+  const cleared = `!search.granted && !search.recentHistory.length &&
+    search.sources.bookmarks === null && search.sources.history === null`;
+  const closed = `${cleared} && !search.rows.length && !search.loaded &&
+    !document.getElementById('searchInput').value && !document.getElementById('searchMessage').textContent &&
+    !document.getElementById('searchResults').textContent`;
+  await typeQuery('quokka-no-such-page');
+  await waitFor("document.getElementById('searchMessage').textContent.includes('quokka-no-such-page')");
+  await key('Escape', 'Escape', 27);
+  assert.ok(await evaluate(closed), 'close clears both the model and the hidden overlay');
+
+  // Resolve a bookmark read from the previous opening after the user has reopened search.
+  await evaluate(`(() => {
+    const original = chrome.bookmarks.getTree;
+    chrome.bookmarks.getTree = () => new Promise(resolve => {
+      chrome.bookmarks.getTree = original;
+      globalThis.__finishTree = () => resolve([{ title: 'stale', url: 'https://stale.example/' }]);
+    });
+    globalThis.__oldOpen = openSearch();
+  })()`);
+  await waitFor('typeof globalThis.__finishTree === "function"');
+  await key('Escape', 'Escape', 27);
+  assert.ok(await evaluate(closed));
+  await click('#searchTrigger');
+  await waitFor('search.loaded && search.granted');
+  await evaluate('__finishTree(); __oldOpen');
+  assert.ok(await evaluate(`search.sources.bookmarks.some(b => b.title === 'Quokka bookmark') &&
+    !search.sources.bookmarks.some(b => b.title === 'stale')`), 'a late response cannot overwrite the new search');
+  await typeQuery('quokka facts');
+  await waitFor(`document.querySelector('[data-search-kind="history"]') !== null`);
+  pass('close clears cached data and ignores late reads across reopen');
+
   // 6. Enter on a history result opens it in place of this new-tab page
   await key('Enter', 'Enter', 13);
   const target = url('hist', 'quokka-facts');
@@ -154,12 +186,19 @@ try {
     await fresh.evaluate(`(() => {
       let granted = true;
       globalThis.__removed = [];
+      // Hold an optional source read in flight while access is revoked.
+      chrome.bookmarks.getTree = () => new Promise(resolve => {
+        globalThis.__finishRead = () => resolve([{ title: 'stale', url: 'https://stale.example/' }]);
+      });
+      globalThis.__pendingRead = loadGrantedSources();
       Object.defineProperty(chrome.permissions, 'remove', { configurable: true, writable: true,
         value: async permissions => { __removed.push(permissions); granted = false; return true; } });
       Object.defineProperty(chrome.permissions, 'contains', { configurable: true, writable: true, value: async () => granted });
     })()`);
     await fresh.click('#searchRevokeBtn');
     await fresh.waitFor(`!document.getElementById('searchGrant').hidden`, 'Turn on is offered again');
+    await fresh.evaluate('__finishRead(); __pendingRead');
+    assert.ok(await fresh.evaluate(cleared), 'revocation invalidates pending reads');
     assert.deepEqual(await fresh.evaluate(`__removed`), [{ permissions: ['history', 'bookmarks'] }]);
     assert.equal(await fresh.evaluate(`document.getElementById('searchGranted').hidden`), true);
     assert.equal(await fresh.evaluate(`document.activeElement?.id`), 'searchInput', 'the keyboard goes back to the box');

@@ -2082,12 +2082,17 @@ const SEARCH_GROUP_LIMIT = 3;
 // search adds older pages for the current words.
 const SEARCH_RECENT_HISTORY = 3000;
 
+function emptySearchSources() {
+  return { tabs: [], saved: [], stash: [], bookmarks: null, history: null };
+}
+
 const search = {
   open: false,
   loaded: false,
   granted: false,
   fileAccess: false,     // "Allow access to file URLs": only then can file: results be opened
-  sources: { tabs: [], saved: [], stash: [], bookmarks: null, history: null },
+  sources: emptySearchSources(),
+  accessVersion: 0,      // invalidates pending permission and data reads on close or revocation
   recentHistory: [],
   currentWindowId: null,
   rows: [],              // what each rendered option stands for, by index
@@ -2100,6 +2105,30 @@ const search = {
 const searchEl = id => document.getElementById(id);
 const searchLocale = () => (_currentLocale === 'zh-CN' ? 'zh-CN' : 'en-US');
 
+// Chrome owns the binding, including conflicts, user changes and unassigned
+// commands. Its display string already uses the platform's keyboard notation.
+async function refreshSearchShortcut() {
+  const commands = await chrome.commands.getAll().catch(() => []);
+  const shortcut = commands.find(command => command.name === 'open-search')?.shortcut || '';
+  const hint = searchEl('searchShortcut');
+  hint.hidden = !shortcut;
+  hint.textContent = shortcut;
+  searchEl('searchShortcutValue').textContent = shortcut || t('search.unassigned');
+}
+
+function initSearchShortcut() {
+  const edit = searchEl('editSearchShortcut');
+  searchEl('searchShortcutLabel').textContent = t('search.shortcut');
+  edit.textContent = t('search.editShortcut');
+  edit.title = t('search.editHint');
+  edit.addEventListener('click', () => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }));
+  refreshSearchShortcut();
+  window.addEventListener('focus', refreshSearchShortcut);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refreshSearchShortcut();
+  });
+}
+
 function localizeSearch() {
   searchEl('searchTriggerLabel').textContent = t('search.trigger');
   searchEl('searchPanel').setAttribute('aria-label', t('search.trigger'));
@@ -2111,17 +2140,36 @@ function localizeSearch() {
   searchEl('searchRevokeBtn').textContent = t('search.revokeBtn');
 }
 
+function clearGrantedSources() {
+  search.accessVersion++;
+  search.sequence++;
+  search.granted = false;
+  search.sources.bookmarks = null;
+  search.sources.history = null;
+  search.recentHistory = [];
+}
+
 async function loadGrantedSources() {
-  const [tree, recent] = await Promise.all([
-    chrome.bookmarks.getTree(),
-    chrome.history.search({ text: '', startTime: 0, maxResults: SEARCH_RECENT_HISTORY }),
-  ]);
-  search.sources.bookmarks = flattenBookmarks(tree);
-  search.recentHistory = recent;
-  search.sources.history = recent;
+  const { accessVersion } = search;
+  try {
+    const [tree, recent] = await Promise.all([
+      chrome.bookmarks.getTree(),
+      chrome.history.search({ text: '', startTime: 0, maxResults: SEARCH_RECENT_HISTORY }),
+    ]);
+    if (accessVersion !== search.accessVersion) return;
+    search.sources.bookmarks = flattenBookmarks(tree);
+    search.recentHistory = recent;
+    search.sources.history = recent;
+  } catch (err) {
+    if (accessVersion !== search.accessVersion) return;
+    console.warn('[Tabode] Bookmarks and history could not be read:', err);
+  }
+  // Turn off must remain available even when a read fails.
+  search.granted = true;
 }
 
 async function loadSearchSources() {
+  const { sources, accessVersion } = search;
   const [tabs, current, saved, stash, granted, fileAccess] = await Promise.all([
     chrome.tabs.query({}),
     chrome.windows.getCurrent(),
@@ -2130,6 +2178,7 @@ async function loadSearchSources() {
     chrome.permissions.contains(SEARCH_PERMISSIONS),
     chrome.extension.isAllowedFileSchemeAccess(),
   ]);
+  if (sources !== search.sources) return;
   search.fileAccess = fileAccess;
   search.currentWindowId = current.id;
   search.sources.tabs = tabs
@@ -2137,15 +2186,8 @@ async function loadSearchSources() {
     .filter(tab => isRealTabUrl(tab.url));
   search.sources.saved = saved.active;
   search.sources.stash = stash;
-  search.granted = granted;
-  if (granted) {
-    await loadGrantedSources();
-  } else {
-    search.sources.bookmarks = null;
-    search.sources.history = null;
-    search.recentHistory = [];
-  }
-  search.loaded = true;
+  if (granted && accessVersion === search.accessVersion) await loadGrantedSources();
+  if (sources === search.sources) search.loaded = true;
 }
 
 function searchDomain(url) {
@@ -2257,10 +2299,10 @@ function renderSearch() {
 async function refreshSearchHistory() {
   const query = searchEl('searchInput').value.trim();
   const sequence = ++search.sequence;
-  if (!search.granted || !query) return;
+  if (!search.open || !search.granted || !query) return;
   try {
     const found = await chrome.history.search({ text: query, startTime: 0, maxResults: 200 });
-    if (sequence !== search.sequence || !search.open) return;
+    if (sequence !== search.sequence || !search.open || !search.granted) return;
     search.sources.history = [...search.recentHistory, ...found];
     renderSearch();
   } catch (err) {
@@ -2269,7 +2311,8 @@ async function refreshSearchHistory() {
 }
 
 async function openSearch() {
-  if (search.open) { searchEl('searchInput').focus(); return; }
+  if (search.open) { searchEl('searchInput').focus({ preventScroll: true }); return; }
+  const { sources } = search;
   search.open = true;
   search.loaded = false;
   search.returnFocus = document.activeElement;
@@ -2280,14 +2323,14 @@ async function openSearch() {
   searchEl('searchGrantError').hidden = true;
   searchEl('searchRevokeError').hidden = true;
   searchEl('searchOverlay').hidden = false;
-  input.focus();
+  input.focus({ preventScroll: true });
   renderSearch();
   try {
     await loadSearchSources();
   } catch (err) {
     console.warn('[Tabode] Search could not load its sources:', err);
   }
-  if (!search.open) return;
+  if (sources !== search.sources) return;
   renderSearch();
   refreshSearchHistory();
 }
@@ -2295,8 +2338,15 @@ async function openSearch() {
 function closeSearch() {
   if (!search.open) return;
   search.open = false;
-  search.sequence++;
+  search.loaded = false;
+  clearGrantedSources();
+  search.sources = emptySearchSources();
   searchEl('searchOverlay').hidden = true;
+  const input = searchEl('searchInput');
+  input.value = '';
+  input.removeAttribute('aria-activedescendant');
+  input.setAttribute('aria-expanded', 'false');
+  searchEl('searchMessage').textContent = '';
   searchEl('searchResults').innerHTML = '';
   search.rows = [];
   const back = search.returnFocus?.isConnected && search.returnFocus !== document.body ? search.returnFocus : null;
@@ -2362,17 +2412,31 @@ async function activateSearchRow(index) {
 
 searchEl('searchTrigger').addEventListener('click', () => openSearch());
 
-// "/" opens search unless the user is typing somewhere or a dialog is open.
-document.addEventListener('keydown', e => {
-  if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || search.open) return;
-  if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
-  if (document.getElementById('settingsDialog').open || document.getElementById('copyDialog').open) return;
-  if (document.getElementById('shortcutDialogOverlay').style.display !== 'none') return;
-  e.preventDefault();
-  openSearch();
+// Register only this document's tab. Acknowledging before loading sources
+// keeps repeated commands from waiting on history or resetting the query.
+let dashboardHadFocus = document.hasFocus();
+window.addEventListener('focus', () => { dashboardHadFocus = true; }, { once: true });
+chrome.tabs.getCurrent().then(tab => {
+  if (!tab) return;
+  chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (message?.type !== 'tabode-open-search' || message.tabId !== tab.id ||
+        sender.id !== chrome.runtime.id) return;
+    reply({ tabId: tab.id });
+    if (searchEl('copyDialog').open || searchEl('shortcutDialogOverlay').style.display !== 'none') return;
+    if (searchEl('settingsDialog').open) searchEl('settingsDialog').close();
+    // On an untouched native New Tab, input.focus() can set activeElement
+    // while Chrome still routes typing to the address bar. Only the explicit
+    // command on that fresh tab should leave the native New Tab context.
+    if (message.fromNewTab && !dashboardHadFocus && !document.hasFocus() && !search.open) {
+      location.replace('?search');
+      return;
+    }
+    openSearch();
+  });
 });
 
 function onSearchQuery() {
+  if (!search.open) return;
   search.expanded.clear();
   search.selected = 0;
   renderSearch();
@@ -2435,49 +2499,53 @@ searchEl('searchResults').addEventListener('click', e => {
 });
 
 searchEl('searchGrantBtn').addEventListener('click', async () => {
+  const { accessVersion } = search;
   const error = searchEl('searchGrantError');
   error.hidden = true;
   let granted = false;
   try {
     granted = await chrome.permissions.request(SEARCH_PERMISSIONS);
   } catch (err) {
+    if (accessVersion !== search.accessVersion) return;
     // Chrome refused before asking, e.g. the page is newer than the loaded manifest
     // after an update that was not reloaded. Say so instead of doing nothing.
     console.warn('[Tabode] Permission request failed:', err);
     error.textContent = t('search.grantFailed', { reason: String(err?.message || err).replace(/[.。]\s*$/, '') });
     error.hidden = false;
   }
-  if (!search.open) return;
+  if (accessVersion !== search.accessVersion) return;
   if (granted) {
-    try {
-      await loadGrantedSources();
-      search.granted = true;
-    } catch (err) {
-      console.warn('[Tabode] Bookmarks and history could not be read:', err);
-    }
+    await loadGrantedSources();
+    if (accessVersion !== search.accessVersion) return;
     renderSearch();
     refreshSearchHistory();
   }
   searchEl('searchInput').focus();
 });
 
+// Permissions belong to the extension. Another dashboard can turn them off.
+chrome.permissions.onRemoved.addListener(({ permissions }) => {
+  if (!search.open || !permissions?.some(name => SEARCH_PERMISSIONS.permissions.includes(name))) return;
+  clearGrantedSources();
+  renderSearch();
+});
+
 searchEl('searchRevokeBtn').addEventListener('click', async () => {
+  const { sources, accessVersion } = search;
   const error = searchEl('searchRevokeError');
   error.hidden = true;
   let removed = false;
   try {
     removed = await chrome.permissions.remove(SEARCH_PERMISSIONS);
   } catch (err) {
+    if (sources !== search.sources) return;
     console.warn('[Tabode] Permission removal failed:', err);
     error.textContent = t('search.revokeFailed', { reason: String(err?.message || err).replace(/[.。]\s*$/, '') });
     error.hidden = false;
   }
-  if (!search.open) return;
-  if (removed) {
-    search.granted = false;
-    search.sources.bookmarks = null;
-    search.sources.history = null;
-    search.recentHistory = [];
+  if (sources !== search.sources) return;
+  if (removed && accessVersion === search.accessVersion) {
+    clearGrantedSources();
     renderSearch();
   }
   searchEl('searchInput').focus();
@@ -2491,10 +2559,11 @@ searchEl('searchRevokeBtn').addEventListener('click', async () => {
 chrome.runtime.sendMessage({ type: 'tab-out-home-ready' })
   .catch(err => console.warn('[Tabode] Could not register this home tab:', err));
 initShortcuts();
-// The search shortcut (background.js) loads this page with ?search. Open search at once,
-// before the dashboard renders, so the first keystrokes land in the box; then drop the
-// parameter so a reload shows the plain page.
-if (new URLSearchParams(location.search).has('search')) {
+initSearchShortcut();
+// Focus the input before fetching the dashboard. Remove the flag so a normal
+// reload won't reopen the overlay or reset an existing query.
+const startingInSearch = new URLSearchParams(location.search).has('search');
+if (startingInSearch) {
   history.replaceState(null, '', location.pathname);
   localizeSearch();
   openSearch();
@@ -2502,4 +2571,12 @@ if (new URLSearchParams(location.search).has('search')) {
 // Copy the owner's v2.3 projects into stash records once, then render.
 migrateLegacy(chrome.storage.local)
   .catch(err => console.warn('[Tabode] Migration skipped:', err))
-  .finally(() => renderDashboard());
+  .finally(async () => {
+    await renderDashboard();
+    // Avoid replaying the dashboard's staggered entrance behind the search box.
+    if (startingInSearch) {
+      for (const animation of document.getAnimations()) {
+        if (animation.animationName === 'fadeUp' || animation.animationName === 'checkPop') animation.finish();
+      }
+    }
+  });

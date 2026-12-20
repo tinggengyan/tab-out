@@ -45,6 +45,14 @@ test('the extension includes the original MIT license and the README credits the
   assert.ok(readme.includes('https://github.com/zarazhangrui/tab-out'));
 });
 
+test('GitHub identifies the current release without directing users to an extension ZIP', () => {
+  const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+  const changes = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
+  assert.equal(readme.match(/Tabode v?(\d+\.\d+\.\d+)\b/)?.[1], manifest.version);
+  assert.equal(changes.match(/^## (\d+\.\d+\.\d+)\b/m)?.[1], manifest.version);
+  assert.doesNotMatch(readme, /releases\/(?:latest\/)?download\/[^\s)]+\.zip/i);
+});
+
 test('toolbar and new tab use the extension artwork at the declared pixel sizes', () => {
   assert.deepEqual(manifest.action.default_icon, manifest.icons);
   for (const size of [16, 32, 48, 128]) {

@@ -90,9 +90,8 @@
     <div class="active-section" id="openTabsSection" style="display:none">
       <div class="section-header">
         <h2 id="openTabsSectionTitle"></h2>
-        <!-- The one search entry on the page; "/" opens the same overlay -->
-        <button class="search-trigger" id="searchTrigger" type="button" aria-keyshortcuts="/">
-          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" /></svg><span id="searchTriggerLabel"></span><kbd>/</kbd>
+        <button class="search-trigger" id="searchTrigger" type="button" aria-haspopup="dialog" aria-controls="searchPanel">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" /></svg><span id="searchTriggerLabel"></span><kbd id="searchShortcut" hidden></kbd>
         </button>
         <button class="search-trigger settings-trigger" id="settingsTrigger" type="button" aria-haspopup="dialog" aria-controls="settingsDialog">
           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.7" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.09a2 2 0 0 1-1-1.74v-.51a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -163,6 +162,11 @@
       <option value="light"></option>
       <option value="dark"></option>
     </select>
+  </div>
+  <div class="search-setting">
+    <span id="searchShortcutLabel"></span>
+    <span id="searchShortcutValue"></span>
+    <button id="editSearchShortcut" type="button" aria-describedby="searchShortcutLabel searchShortcutValue"></button>
   </div>
   <section class="settings-about" aria-labelledby="aboutTitle">
     <div class="about-heading">

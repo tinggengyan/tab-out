@@ -1618,6 +1618,33 @@ header { animation: fadeUp 0.5s ease both; }
   font: inherit;
 }
 
+.search-setting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 13px;
+  margin-bottom: 18px;
+}
+
+#searchShortcutValue {
+  margin-left: auto;
+  color: var(--section-title);
+}
+
+#editSearchShortcut {
+  background: var(--paper);
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  color: var(--ink);
+  padding: 5px 9px;
+  font: inherit;
+  cursor: pointer;
+}
+
+#editSearchShortcut::after { content: ' ↗'; }
+#editSearchShortcut:hover { border-color: var(--ink); }
+
 .settings-about {
   border-top: 1px solid var(--warm-gray);
   padding: 18px 0 22px;
@@ -1906,6 +1933,8 @@ header { animation: fadeUp 0.5s ease both; }
 }
 
 .settings-trigger svg { width: 15px; height: 15px; }
+
+.search-trigger kbd { white-space: nowrap; }
 
 .search-trigger kbd,
 .search-overlay kbd {

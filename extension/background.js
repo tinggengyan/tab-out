@@ -205,6 +205,18 @@ chrome.tabs.onActivated.addListener(({ windowId, tabId }) => {
 
 // ─── Search shortcut ────────────────────────────────────────────────────────
 
+async function showSearchInPlace(tabId, fromNewTab) {
+  // The dashboard is an extension page, not a content script. Other windows
+  // can have pending New Tabs, so only the named tab may answer this message.
+  try {
+    const reply = await chrome.runtime.sendMessage({ type: 'tabode-open-search', tabId, fromNewTab });
+    return reply?.tabId === tabId;
+  } catch {
+    // No receiver yet (e.g. a discarded page or an extension update).
+    return false;
+  }
+}
+
 function openSearchFromShortcut(tab) {
   return queueHomeOperation(async () => {
     const url = `${homePage}?search`;
@@ -213,10 +225,18 @@ function openSearchFromShortcut(tab) {
     const home = remembered || homes.find(item => item.id === tab?.id) || homes[0];
     let target;
     if (home) {
-      // Navigation gives the page keyboard focus even from the native New Tab.
-      target = await chrome.tabs.update(home.id, { url, active: true });
-      await chrome.windows.update(home.windowId, { focused: true });
+      if (!home.active) await chrome.tabs.update(home.id, { active: true });
+      if (home.windowId !== tab?.windowId) await chrome.windows.update(home.windowId, { focused: true });
+      const fromNewTab = home.id === tab?.id && tab.url === newTabPage;
+      if (!await showSearchInPlace(home.id, fromNewTab)) {
+        // Recheck after messaging. Never overwrite a page the user just opened.
+        if (!hasHomeUrl(await chrome.tabs.get(home.id))) return;
+        await chrome.tabs.update(home.id, { url });
+      }
+      if (remembered) return;
+      target = home;
     } else if (tab?.url === newTabPage) {
+      if (!hasHomeUrl(await chrome.tabs.get(tab.id))) return;
       target = await chrome.tabs.update(tab.id, { url });
     } else {
       target = await chrome.tabs.create(tab ? { url, index: tab.index + 1, windowId: tab.windowId } : { url });

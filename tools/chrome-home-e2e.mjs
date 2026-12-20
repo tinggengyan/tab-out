@@ -94,6 +94,11 @@ try {
   await click('#settingsTrigger');
   assert.equal(await evaluate(`document.getElementById('settingsDialog').open`), true, 'Settings opens on an empty dashboard');
   const zh = locale === 'zh-CN';
+  const binding = await evaluate(`chrome.commands.getAll().then(list => list.find(item => item.name === 'open-search').shortcut)`);
+  assert.ok(binding, 'the clean profile registered the search command');
+  assert.deepEqual(await evaluate(`[document.getElementById('searchShortcut').textContent,
+    document.getElementById('searchShortcutValue').textContent, document.getElementById('searchShortcut').hidden]`),
+    [binding, binding, false], 'Settings and Search display the actual binding');
   const version = await evaluate('chrome.runtime.getManifest().version');
   assert.equal(await evaluate(`document.getElementById('aboutTitle').innerText`), zh ? '关于 Tabode' : 'About Tabode');
   assert.equal(await evaluate(`document.getElementById('aboutVersion').innerText`), (zh ? '版本 ' : 'Version ') + version);
@@ -388,7 +393,7 @@ try {
   assert.equal(await evaluate(`window.expandedStash.isConnected && window.expandedStash.classList.contains('expanded')`), true);
   pass('28 deleting one stash record leaves other expanded records in place');
 
-  // 16. search: the header button and "/" open one overlay over open tabs, saved for later and the
+  // 16. search: the header button opens one overlay over open tabs, saved for later and the
   //     stash. Enter switches to a tab, opens a stashed page (taking it out of its record) or shows
   //     a record; "N more" expands a group; bookmarks and history wait until the user turns them on.
   const quokkaTab = url('quokka', 'open');
@@ -430,9 +435,11 @@ try {
   assert.equal(await evaluate(`document.activeElement?.id`), 'searchTrigger', 'focus returns to the search button');
   await evaluate(`document.activeElement.blur()`);
   await key('/', 'Slash', 191, '/');
-  await waitFor(overlayOpen, '"/" opens the overlay');
-  assert.equal(await evaluate(`document.getElementById('searchInput').value`), '', '"/" is not typed into the box');
-  await waitFor(`!document.getElementById('searchGrant').hidden`, 'sources loaded');
+  assert.equal(await evaluate(`document.getElementById('searchOverlay').hidden`), true, 'slash no longer opens search');
+  await openByButton();
+  await key('/', 'Slash', 191, '/');
+  assert.equal(await evaluate(`document.getElementById('searchInput').value`), '/', 'slash is regular input');
+  await key('Backspace', 'Backspace', 8);
 
   // a Chinese input method: pinyin being composed is not searched, esc only cancels the
   // composition, and the committed word is searched
@@ -617,6 +624,8 @@ try {
   assert.equal(await evaluate(`document.getElementById('themeSelect').value`), 'system');
   await screenshot('19-dark-settings');
   await key('Tab', 'Tab', 9);
+  assert.equal(await evaluate(`document.activeElement.id`), 'editSearchShortcut', 'Tab reaches the search shortcut editor');
+  await key('Tab', 'Tab', 9);
   assert.equal(await evaluate(`document.activeElement.id`), 'aboutOriginal', 'Tab reaches the original project');
   await key('Tab', 'Tab', 9);
   assert.equal(await evaluate(`document.activeElement.id`), 'settingsDone', 'Tab reaches Done');
@@ -752,6 +761,7 @@ try {
   const tabGone = id => `chrome.tabs.get(${id}).then(() => false, () => true)`;
   try {
     const dashboard = await evaluate('chrome.tabs.getCurrent()');
+    const start = await evaluate('performance.timeOrigin');
     const web = await evaluate(`chrome.tabs.query({ windowId: ${dashboard.windowId} }).then(tabs => tabs.find(tab => tab.url.startsWith('http://')))`);
     assert.ok(web, 'a web tab in the dashboard window');
     await evaluate(`chrome.tabs.update(${web.id}, { active: true })`);
@@ -763,7 +773,18 @@ try {
     assert.equal(await evaluate('location.search'), '', 'reloading does not reopen search');
     assert.equal(await evaluate('chrome.tabs.getCurrent().then(tab => tab.active)'), true, 'the existing dashboard is active');
     assert.equal(await evaluate('chrome.tabs.query({}).then(tabs => tabs.length)'), tabCount, 'search creates no extra tab');
-    pass('17 the browser shortcut opens search on the existing Tabode tab');
+    assert.equal(await evaluate('performance.timeOrigin'), start, 'returning from a web page preserves the document');
+    await send('Page.bringToFront');
+    await typeQuery('quokka');
+    await background.evaluate(`openSearchFromShortcut(${JSON.stringify(dashboard)})`);
+    assert.equal(await evaluate('performance.timeOrigin'), start, 'repeating the shortcut does not navigate');
+    assert.equal(await evaluate('document.getElementById("searchInput").value'), 'quokka', 'repeated shortcut preserves the query');
+    await key('Escape', 'Escape', 27);
+    await waitFor('document.querySelector("#searchOverlay").hidden');
+    await background.evaluate(`openSearchFromShortcut(${JSON.stringify(dashboard)})`);
+    await waitFor(searchFocused);
+    assert.equal(await evaluate('performance.timeOrigin'), start, 'opening from the active home preserves the document');
+    pass('17 browser shortcut opens and refocuses search without reloading the existing Tabode tab');
 
     // 18. New Tab reuses the page in the same window and across windows.
     await page.fill('#searchInput', 'quokka');
@@ -810,6 +831,7 @@ try {
     await waitFor(`chrome.tabs.query({ windowId: ${emptyWindow.id} }).then(tabs => tabs.length === 1 && tabs[0].url === 'about:blank')`, 'a new window stays open with a blank tab');
 
     await background.evaluate(`chrome.tabs.remove(${dashboard.id})`);
+    await background.evaluate(`chrome.windows.update(${otherWindow.id}, { focused: true })`);
     const fresh = await background.evaluate(`chrome.tabs.create({ windowId: ${otherWindow.id} })`);
     await background.waitFor(`chrome.tabs.get(${fresh.id}).then(tab => tab.status === 'complete' && tab.url === 'chrome://newtab/')`, 'a new dashboard can open after the previous one closes');
     const current = await background.evaluate(`chrome.tabs.get(${fresh.id})`);
@@ -817,9 +839,19 @@ try {
     assert.ok(freshTarget, 'the new dashboard opened');
     const freshPage = await attachTarget(freshTarget.webSocketDebuggerUrl);
     try {
+      const native = await freshPage.evaluate('({start:performance.timeOrigin, focused:document.hasFocus()})');
       await background.evaluate(`openSearchFromShortcut(${JSON.stringify(current)})`);
-      await freshPage.waitFor(searchFocused, 'the browser shortcut works from a native New Tab');
+      // With the omnibox selected, activeElement alone is a false positive.
+      await freshPage.waitFor(`document.hasFocus() && ${searchFocused}`, 'the new tab has keyboard focus in Search');
       assert.equal(await freshPage.evaluate('chrome.tabs.getCurrent().then(tab => tab.id)'), fresh.id, 'search stays in the same tab');
+      const searchStart = await freshPage.evaluate('performance.timeOrigin');
+      if (native.focused) assert.equal(searchStart, native.start, 'a focused new tab keeps the document');
+      await freshPage.send('Input.insertText', { text: 'folders/notes' });
+      const active = await background.evaluate(`chrome.tabs.get(${fresh.id})`);
+      await background.evaluate(`openSearchFromShortcut(${JSON.stringify(active)})`);
+      assert.equal(await freshPage.evaluate('performance.timeOrigin'), searchStart);
+      assert.equal(await freshPage.evaluate('document.activeElement.value'), 'folders/notes');
+      pass('40 new tab accepts typing, including slash, and repeated commands preserve input');
     } finally {
       freshPage.close();
     }

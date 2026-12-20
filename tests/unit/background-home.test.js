@@ -20,6 +20,8 @@ function browser() {
   const session = {};
   const events = [];
   const writes = [];
+  const messages = [];
+  let onSearch = tabId => ({ tabId });
   const warnings = [];
   let focused, lastFocused, alsoFocused;
   const windowInfo = id => ({ id, focused: id === focused || id === alsoFocused, type: 'normal', state: 'normal' });
@@ -80,6 +82,10 @@ function browser() {
     runtime: {
       onInstalled: event(), onStartup: event(), onMessage: event(),
       getURL,
+      async sendMessage({ type, tabId }) {
+        messages.push([type, tabId]);
+        return onSearch(tabId);
+      },
       async getContexts() {
         return [...tabs.values()].filter(tab => [newTab, home, search].includes(tab.url))
           .map(tab => ({ tabId: tab.id, windowId: tab.windowId, documentUrl: tab.url === newTab ? home : tab.url }));
@@ -138,7 +144,8 @@ function browser() {
   }
   restart();
   return {
-    focus, open, restart, writes, inWindow,
+    focus, open, restart, writes, inWindow, messages,
+    respond(fn) { onSearch = fn; },
     get focused() { return focused; },
     tab: id => tabs.get(id),
     search(id) { chrome.commands.onCommand.emit('open-search', { ...tabs.get(id) }); },
@@ -278,7 +285,8 @@ test('a burst of manual New Tabs and search reuse home without touching concurre
   b.search(21);
   await b.settle();
   assert.equal(b.focused, 1);
-  assert.equal(b.tab(11).url, search);
+  assert.equal(b.tab(11).url, newTab);
+  assert.deepEqual(b.messages, [['tabode-open-search', 11]]);
   assert.deepEqual(b.writes.filter(([, id]) => [3, 4, 31, 42].includes(id)), []);
   assert.equal(b.tab(31).url, newTab);
   assert.equal(b.tab(42).url, newTab);
@@ -299,4 +307,35 @@ test('a pending navigation survives a stale ready event', async () => {
   await b.settle();
   assert.deepEqual(b.writes, []);
   assert.equal(b.tab(13).pendingUrl, web);
+});
+
+test('repeated search on an active home only sends messages, even after worker restart', async () => {
+  const b = await withHome({ active: true });
+  b.restart();
+  b.search(11);
+  b.search(11);
+  await b.settle();
+  assert.deepEqual(b.messages, [['tabode-open-search', 11], ['tabode-open-search', 11]]);
+  assert.deepEqual(b.writes, []);
+});
+
+test('search from a web page activates a warm home without navigation or window refocus', async () => {
+  const b = await withHome();
+  b.search(12);
+  await b.settle();
+  assert.deepEqual(b.writes, [['tabs.update', 11, { active: true }]]);
+  assert.deepEqual(b.messages, [['tabode-open-search', 11]]);
+});
+
+test('an unavailable dashboard is loaded on demand, unless already navigating away', async () => {
+  for (const leaving of [false, true]) {
+    const b = await withHome({ active: true });
+    b.respond(id => {
+      if (leaving) b.navigate(id);
+      throw new Error('Receiving end does not exist');
+    });
+    b.search(11);
+    await b.settle();
+    assert.deepEqual(b.writes, leaving ? [] : [['tabs.update', 11, { url: search }]]);
+  }
 });

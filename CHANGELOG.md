@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.2.2 — 2026-12-20
+
+- Closing Search clears the query, results and temporary data. A late response can no longer repopulate a closed or reopened search.
+- Turning off bookmark and history access removes those results from open dashboards. Chrome grants read and change access together. Tabode uses only the read operations.
+- Clarified local storage, backups and screen sharing in the privacy policy. No new permissions.
+
+## 3.2.1 — 2026-12-20
+
+- Open Search on the current dashboard without reloading its contents. Repeated shortcuts keep your query. On an untouched New Tab, the first request can leave the address bar by switching the same tab into search once.
+- Search displays the shortcut assigned in Chrome. Use **Settings → Search shortcut → Edit** to change or clear it. Typing `/` no longer opens Search.
+
 ## 3.2.0 — 2026-12-20
 
 - Choose a specific tab to close or save when several tabs share a URL. Inspect each copy in its window and find the last one you viewed when you return. Tabode rechecks the list before closing.

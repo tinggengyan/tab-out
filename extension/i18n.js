@@ -132,6 +132,10 @@ const I18N_LOCALES = {
 
     // Search
     'search.trigger':         'Search',
+    'search.shortcut':        'Search shortcut',
+    'search.unassigned':      'Not set',
+    'search.editShortcut':    'Edit',
+    'search.editHint':        'Change the Tabode shortcut in Chrome',
     'search.placeholder':     'Search open tabs, saved for later and stash',
     'search.placeholderAll':  'Search tabs, saved for later, stash, bookmarks and history',
     'search.hint':            'Type a word from a page title or web address.',
@@ -150,7 +154,7 @@ const I18N_LOCALES = {
     'search.actOpen':         'Open',
     'search.actShow':         'Show in stash',
     'search.grantTitle':      'Also search bookmarks and history',
-    'search.grantText':       'Chrome asks you once. Tabode reads them on this device and never uploads them.',
+    'search.grantText':       'Chrome asks for read and change access. Tabode only reads this data locally and never uploads it.',
     'search.grantBtn':        'Turn on',
     'search.grantFailed':     'Chrome did not open the permission prompt ({reason}). If Tabode was just updated, reload it in chrome://extensions and try again.',
     'search.grantedTitle':    'Bookmarks and history are on',
@@ -345,6 +349,10 @@ const I18N_LOCALES = {
 
     // 搜索
     'search.trigger':         '搜索',
+    'search.shortcut':        '搜索快捷键',
+    'search.unassigned':      '未设置',
+    'search.editShortcut':    '修改',
+    'search.editHint':        '在 Chrome 中修改 Tabode 的快捷键',
     'search.placeholder':     '搜索打开的标签页、稍后查看和收纳',
     'search.placeholderAll':  '搜索标签页、稍后查看、收纳、书签和历史记录',
     'search.hint':            '输入标题或网址里的词。',
@@ -363,7 +371,7 @@ const I18N_LOCALES = {
     'search.actOpen':         '打开',
     'search.actShow':         '在右栏展开',
     'search.grantTitle':      '也搜索书签和历史记录',
-    'search.grantText':       '需要在 Chrome 里授权一次。Tabode 只在本机读取，不会上传。',
+    'search.grantText':       'Chrome 会请求“读取和更改”权限。Tabode 只在本机读取，不会修改或上传。',
     'search.grantBtn':        '开启',
     'search.grantFailed':     'Chrome 没有打开授权窗口（{reason}）。如果刚更新过 Tabode，请在 chrome://extensions 重新加载它，再点开启。',
     'search.grantedTitle':    '已开启书签和历史记录搜索',

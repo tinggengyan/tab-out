@@ -39,7 +39,7 @@ npm run package               # dist/tabode-<version>-store.zip
 - the v2.3 → v3 migration works;
 - pages opened or closed in another window appear without a reload (scenario 14, a regression guard rather than a §5 check);
 - with 12 stash records, every saved-for-later item is still on the first screen and stash rows stay compact (scenario 15);
-- search opens by button and `/`, finds open tabs, saved for later and the stash, and Enter acts on each kind of result, with no network requests (scenario 16);
+- search opens by button, treats `/` as regular text, finds open tabs, saved for later and the stash, and Enter acts on each kind of result, with no network requests (scenario 16);
 - the search shortcut opens search with the cursor in the box on the existing dashboard (scenario 17; the test calls the service worker's `openSearchFromShortcut`, since Chrome cannot press a command for a test);
 - opening New Tab in the same or another window returns to the existing dashboard, and closing the dashboard lets a new one open (scenario 18);
 - Settings opens from the homepage gear, works without open tabs, and keeps the appearance picker reachable by keyboard. Appearance follows the system and remembers manual choices (scenario 19).
@@ -79,7 +79,7 @@ Manual testing: load `extension/` unpacked. Refresh the new tab after page chang
   - right column: stash and save-for-later actions;
   - toast: `undo-last`, `undo-deletion`.
 - `extension/background.js` keeps the toolbar badge up to date and reuses the Tabode page across windows. A selected dashboard in the foreground can reuse the confirmed home. The worker keeps its tab ID in `chrome.storage.session` across worker restarts. A background window can temporarily host a new tab until the user focuses that window and selects the dashboard. Never treat `tab.active` alone as user intent. The worker removes duplicates in the source window and leaves a blank tab if removing the last tab would close it. See `tests/unit/background-home.test.js` and browser scenarios 17, 18 and 24.
-- The browser search command (`open-search`) loads `index.html?search` into the existing dashboard or opens it next to the current tab when needed. A page the extension loads gets the keyboard even if the command started in the address bar, and `app.js` opens search and drops `?search`.
+- The browser search command (`open-search`) messages the matching extension page by tab ID. Reuse the document and keep any active query. Only a fresh, unfocused New Tab needs `location.replace('?search')` for keyboard focus. A new dashboard or an unavailable receiver can load `?search` directly. Scenario 40 checks `document.hasFocus()` and the input itself. Chrome owns binding changes in `chrome://extensions/shortcuts`. Read the display string from `chrome.commands.getAll()` when the dashboard becomes visible or focused.
 - `tests/integration/static-contract.test.js` guards these invariants:
   - permissions are exactly `tabs, storage, favicon`, optional permissions exactly `history, bookmarks`, the only command is `open-search`, and the manifest `key` is unchanged (it fixes the extension ID, so users keep their storage);
   - `app.js` requests and removes permissions in one place each and never calls a bookmarks or history write API;
