@@ -1,0 +1,19 @@
+.github/workflows/publish-tabode-v3.2.2.yml
+  s_e17b30eba117c4::t_10ce92cf27d1e3 1-54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "a79e46068f056e9ab8a6101f1b0c063ee2abb64d",
+  "prompts": {},
+  "sessions": {
+    "s_e17b30eba117c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20bd0-08c4-7b23-ae85-d589eba11124",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "波洛 <tinggeng.ytg@antgroup.com>"
+    }
+  }
+}
