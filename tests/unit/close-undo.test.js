@@ -159,3 +159,76 @@ test('undo keeps reopening the rest when one page cannot be opened', async () =>
   // the page after the failing one was still attempted (only successful creates are recorded)
   assert.deepEqual(browser.calls.create.map(call => call.url), ['https://a.test/1', 'https://a.test/3']);
 });
+
+test('a specific duplicate closes by id without touching the draft in the other window', async () => {
+  const copies = [tab(1, 'https://a.test/', 1, 0), tab(2, 'https://a.test/', 2, 1)];
+  const browser = fakeBrowser(copies);
+  const undo = createUndoController(browser);
+  assert.equal((await undo.close([copies[1]], {}, copies)).closed, 1);
+  assert.deepEqual(browser.calls.remove, [[2]]);
+});
+
+test('a changed, moved, pinned, replaced, added or missing copy invalidates a selection', async () => {
+  const copies = [tab(1, 'https://a.test/', 1, 0), tab(2, 'https://a.test/', 2, 1)];
+  const [first, second] = copies;
+  for (const change of [{ url: 'https://b.test/' }, { pendingUrl: 'https://b.test/' },
+    { windowId: 3 }, { index: 0 }, { pinned: true }, { id: 4 }, null, 'added']) {
+    const tabs = change === 'added' ? [...copies, { ...second, id: 3 }] :
+      change === null ? [first] : [first, { ...second, ...change }];
+    const browser = fakeBrowser(tabs);
+    const undo = createUndoController(browser);
+    assert.equal((await undo.close([first], {}, copies)).changed, true);
+    assert.equal(browser.calls.remove.length, 0);
+    assert.equal(undo.canUndo(), false);
+  }
+});
+
+test('cancelled page exits are not counted or reopened, including partial closures', async () => {
+  const copies = [tab(1, 'https://a.test/', 1, 0), tab(2, 'https://a.test/', 2, 1)];
+  const browser = fakeBrowser(copies);
+  const remove = browser.tabsApi.remove;
+  browser.tabsApi.remove = ids => remove(ids.filter(id => id === 1));
+  const undo = createUndoController(browser);
+  assert.equal((await undo.close(copies)).closed, 1);
+  assert.equal((await undo.close([copies[1]])).closed, 0);
+  assert.equal((await undo.undo()).restored, 1);
+  assert.equal(browser.calls.create[0]?.windowId, undefined); // the first window closed
+  assert.equal(browser.calls.windowCreate.length, 1);
+});
+
+test('a cancelled unload that never settles cannot block later operations or displace Undo', async () => {
+  const tabs = [tab(1, 'https://a.test/', 1, 0), tab(2, 'https://b.test/', 1, 1)];
+  const browser = fakeBrowser(tabs);
+  const undo = createUndoController({ ...browser, removeWaitMs: 5 });
+  await undo.close([tabs[0]]);
+  browser.tabsApi.remove = () => new Promise(() => {});
+  assert.equal((await undo.close([tabs[1]])).closed, 0);
+  assert.equal((await undo.undo()).restored, 1);
+  assert.equal(browser.calls.create[0].url, tabs[0].url);
+});
+
+test('a delayed browser confirmation reopens only the original request and respects newer actions', async () => {
+  for (const next of ['none', 'close', 'clear', 'expired']) {
+    const tabs = [tab(1, 'https://a.test/', 1, 0), tab(2, 'https://b.test/', 1, 1)];
+    const browser = fakeBrowser(tabs);
+    let finish, clock = 0;
+    const remove = browser.tabsApi.remove;
+    browser.tabsApi.remove = ids => new Promise(resolve => { finish = () => resolve(remove(ids)); });
+    const events = [];
+    const undo = createUndoController({ ...browser, now: () => clock, removeWaitMs: 5, onLateClose: (...args) => events.push(args) });
+    const meta = { kind: 'defer', deferredId: 'saved' };
+    assert.equal((await undo.close([tabs[0]], meta)).closed, 0);
+    assert.equal(undo.canUndo(), false);
+    browser.tabsApi.remove = remove;
+    if (next === 'close') await undo.close([tabs[1]]);
+    if (next === 'clear') undo.clear();
+    if (next === 'expired') clock += 31000;
+    finish();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(events, next === 'none' ? [[1, meta]] : []);
+    const result = await undo.undo();
+    if (next === 'none') assert.deepEqual(result, { restored: 1, failed: [], meta });
+    else if (next === 'close') assert.equal(browser.calls.windowCreate[0].url, tabs[1].url);
+    else assert.equal(result, null);
+  }
+});

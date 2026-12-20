@@ -1,8 +1,8 @@
 /**
- * background.js — Service Worker for the Badge, Tab Out Home and Search
+ * background.js — Service Worker for the Badge, Tabode Home and Search
  *
- * Chrome's "always-on" background script for Tab Out.
- * It keeps the toolbar badge up to date, reuses the Tab Out page across windows,
+ * Chrome's "always-on" background script for Tabode.
+ * It keeps the toolbar badge up to date, reuses the Tabode page across windows,
  * and answers the search shortcut.
  *
  * Since we no longer have a server, we query chrome.tabs directly.
@@ -88,17 +88,16 @@ chrome.tabs.onUpdated.addListener(() => {
   updateBadge();
 });
 
-// ─── Tab Out home ───────────────────────────────────────────────────────────
+// ─── Tabode home ───────────────────────────────────────────────────────────
 
 const homePage = chrome.runtime.getURL('index.html');
 const newTabPage = 'chrome://newtab/';
-const homeTabIds = new Map();
 let homeOperations = Promise.resolve();
 
 function queueHomeOperation(operation) {
   // A burst of new tabs and the search command can arrive at the same time.
   homeOperations = homeOperations.then(operation).catch(err => {
-    console.warn('[tab-out] Could not switch to Tab Out:', err);
+    console.warn('[Tabode] Could not switch to Tabode:', err);
   });
   return homeOperations;
 }
@@ -107,56 +106,78 @@ function isHomePage(url) {
   return url?.split(/[?#]/, 1)[0] === homePage;
 }
 
-async function findHomeTabs(incognito) {
-  const [tabs, contexts] = await Promise.all([
+// A selected tab in a hidden task window is still active. In Ego two windows
+// can even report focused=true, so use the browser's last focused window and
+// require that it still has focus (no other app in front).
+async function isForeground(windowId) {
+  const front = await chrome.windows.getLastFocused();
+  return front.id === windowId && front.focused && front.state !== 'minimized';
+}
+
+// Only a dashboard previously used in the foreground can be a cross-window
+// destination. Keep its ID across service worker suspensions, never restarts
+// of the browser. A stale ID is harmless: it must still host our page.
+function homeKey(incognito) {
+  return incognito ? 'incognitoHomeTabId' : 'homeTabId';
+}
+
+async function findHomeTabs(incognito, windowId) {
+  const key = homeKey(incognito);
+  const [tabs, contexts, session] = await Promise.all([
     chrome.tabs.query({}),
     chrome.runtime.getContexts?.({ contextTypes: ['TAB'], frameIds: [0], incognito }),
+    chrome.storage.session.get(key),
   ]);
   // Chrome reports the New Tab override as chrome://newtab/ in the Tabs API.
   // Confirm it hosts our extension page when extension contexts are available.
   const overrideIds = new Set(contexts?.filter(context => isHomePage(context.documentUrl)).map(context => context.tabId));
-  const rememberedId = homeTabIds.get(incognito);
-  return tabs.filter(tab => {
+  const rememberedId = session[key];
+  const homes = tabs.filter(tab => {
     const url = tab.pendingUrl || tab.url;
-    return tab.incognito === incognito &&
+    return tab.incognito === incognito && (tab.windowId === windowId || tab.id === rememberedId) &&
       (isHomePage(url) ||
-        (url === newTabPage && (!contexts || tab.id === rememberedId || overrideIds.has(tab.id))));
+        (url === newTabPage && (!contexts || overrideIds.has(tab.id))));
   });
+  return { homes, remembered: homes.find(tab => tab.id === rememberedId) };
 }
 
-async function focusHome(tab) {
-  await chrome.tabs.update(tab.id, { active: true });
-  await chrome.windows.update(tab.windowId, { focused: true });
+function hasHomeUrl(tab) {
+  const url = tab?.pendingUrl || tab?.url;
+  return url === newTabPage || isHomePage(url);
 }
 
-async function reuseHome(source) {
-  const homes = await findHomeTabs(source.incognito);
-  const opened = homes.find(tab => tab.id === source.id);
+async function reuseHome(windowId, tabId) {
+  const [source] = await chrome.tabs.query({ windowId, active: true });
+  if (!hasHomeUrl(source) || (tabId != null && source.id !== tabId)) return;
+  if (!await isForeground(windowId)) return;
+
+  const { homes, remembered } = await findHomeTabs(source.incognito, windowId);
+  const opened = homes.find(tab => tab.id === source.id && tab.active && tab.windowId === windowId);
   if (!opened) return;
-
   const existing = homes.filter(tab => tab.id !== source.id);
-  const keep = homes.find(tab => tab.id === homeTabIds.get(source.incognito)) ||
-    existing.find(tab => tab.pinned) || existing.find(tab => tab.status === 'complete') ||
-    existing[0] || opened;
-  homeTabIds.set(source.incognito, keep.id);
+  const keep = remembered || existing.find(tab => tab.pinned) ||
+    existing.find(tab => tab.status === 'complete') || existing[0] || opened;
+  if (!await isForeground(windowId)) return;
+  if (!remembered) await chrome.storage.session.set({ [homeKey(source.incognito)]: keep.id });
   const extras = homes.filter(tab => tab.id !== keep.id);
   if (extras.length === 0) return;
 
-  if (extras.some(tab => tab.active)) {
-    await focusHome(keep);
+  if (keep.id !== opened.id) {
+    await chrome.tabs.update(keep.id, { active: true });
+    if (keep.windowId !== windowId) {
+      if (!await isForeground(windowId)) return;
+      await chrome.windows.update(keep.windowId, { focused: true });
+    }
   }
   // Do this in sequence so closing several copies in a window always leaves
   // its last tab in place.
   for (const tab of extras) {
-    const selected = await chrome.tabs.get(keep.id);
-    const selectedUrl = selected.pendingUrl || selected.url;
-    if (selectedUrl !== newTabPage && !isHomePage(selectedUrl)) return;
+    if (!hasHomeUrl(await chrome.tabs.get(keep.id))) return;
 
-    const inWindow = await chrome.tabs.query({ windowId: tab.windowId });
+    const inWindow = await chrome.tabs.query({ windowId });
     const current = inWindow.find(item => item.id === tab.id);
-    const url = current?.pendingUrl || current?.url;
     // A user can commit a web address while the new tab is still loading.
-    if (url !== newTabPage && !isHomePage(url)) continue;
+    if (!hasHomeUrl(current)) continue;
     if (inWindow.length === 1) {
       // Closing its last tab would close the entire browser window.
       await chrome.tabs.update(tab.id, { url: 'about:blank' });
@@ -169,8 +190,17 @@ async function reuseHome(source) {
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (message?.type === 'tab-out-home-ready' && sender.frameId === 0 &&
       sender.tab && isHomePage(sender.url)) {
-    queueHomeOperation(() => reuseHome(sender.tab));
+    queueHomeOperation(() => reuseHome(sender.tab.windowId, sender.tab.id));
   }
+});
+
+// If a background page is still a dashboard when the user reaches it,
+// resume normal reuse. URLs and focus are read when the queued event runs.
+chrome.windows.onFocusChanged.addListener(windowId => {
+  if (windowId !== chrome.windows.WINDOW_ID_NONE) queueHomeOperation(() => reuseHome(windowId));
+});
+chrome.tabs.onActivated.addListener(({ windowId, tabId }) => {
+  queueHomeOperation(() => reuseHome(windowId, tabId));
 });
 
 // ─── Search shortcut ────────────────────────────────────────────────────────
@@ -179,19 +209,19 @@ function openSearchFromShortcut(tab) {
   return queueHomeOperation(async () => {
     const url = `${homePage}?search`;
     const incognito = tab?.incognito ?? false;
-    const homes = await findHomeTabs(incognito);
-    const home = homes.find(item => item.id === homeTabIds.get(incognito)) ||
-      homes.find(item => item.id === tab?.id) || homes[0];
+    const { homes, remembered } = await findHomeTabs(incognito, tab?.windowId);
+    const home = remembered || homes.find(item => item.id === tab?.id) || homes[0];
+    let target;
     if (home) {
       // Navigation gives the page keyboard focus even from the native New Tab.
-      homeTabIds.set(incognito, home.id);
-      await chrome.tabs.update(home.id, { url, active: true });
+      target = await chrome.tabs.update(home.id, { url, active: true });
       await chrome.windows.update(home.windowId, { focused: true });
     } else if (tab?.url === newTabPage) {
-      await chrome.tabs.update(tab.id, { url });
+      target = await chrome.tabs.update(tab.id, { url });
     } else {
-      await chrome.tabs.create(tab ? { url, index: tab.index + 1, windowId: tab.windowId } : { url });
+      target = await chrome.tabs.create(tab ? { url, index: tab.index + 1, windowId: tab.windowId } : { url });
     }
+    await chrome.storage.session.set({ [homeKey(incognito)]: target.id });
   });
 }
 

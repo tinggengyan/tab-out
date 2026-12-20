@@ -136,3 +136,61 @@ test('get returns one record and replaceTabs keeps only the given pages', async 
   await store.replaceTabs('c1', []);
   assert.equal(await store.get('c1'), null, 'an emptied record is removed');
 });
+
+test('deletion restores exact entries, group metadata and list order without opening pages', async () => {
+  const storage = memoryStorage();
+  const store = createCollectedStore(storage, { now: () => '2026-12-20T10:00:00Z', id: sequence('c') });
+  const group = await store.add({ name: 'Research', tabs: [page('a'), page('b'), page('a')] });
+  const next = await store.add({ tabs: [page('c')] });
+  const previous = await store.list();
+  for (const [record, index] of [[group, 0], [group, 1], [group, null], [next, 0]]) {
+    assert.equal(await store.deleteSaved(record, index), true);
+    assert.equal((await store.undoDeletion()).status, 'restored');
+    assert.deepEqual(await store.list(), previous);
+    assert.equal((await store.undoDeletion()).status, 'expired');
+  }
+});
+
+test('only the most recent deletion is recoverable, for 30 seconds and only in this page', async () => {
+  let clock = 0;
+  const storage = memoryStorage();
+  const store = createCollectedStore(storage, { now: () => new Date(clock).toISOString(), id: sequence('c') });
+  const a = await store.add({ tabs: [page('a')] });
+  const b = await store.add({ tabs: [page('b')] });
+  await store.deleteSaved(a);
+  await store.deleteSaved(b);
+  assert.equal((await createCollectedStore(storage).undoDeletion()).status, 'expired');
+  clock += 29999;
+  assert.equal((await store.undoDeletion()).id, b.id);
+  assert.deepEqual(await store.list(), [b]);
+  await store.deleteSaved(b);
+  clock += 30001;
+  assert.equal((await store.undoDeletion()).status, 'expired');
+  assert.deepEqual(await store.list(), []);
+});
+
+test('stale index and conflicting edits cannot delete or overwrite another saved link', async () => {
+  const store = createCollectedStore(memoryStorage(), { id: sequence('c') });
+  const group = await store.add({ tabs: [page('a'), page('b'), page('c')] });
+  await store.deleteSaved(group, 0);
+  assert.equal(await store.deleteSaved(group, 0), false);
+  await store.takeTab(group.id, 0);
+  assert.equal((await store.undoDeletion()).status, 'conflict');
+  assert.deepEqual((await store.get(group.id)).tabs, [page('c')]);
+});
+
+test('delete or restore failures leave the stored data and last deletion intact', async () => {
+  const storage = memoryStorage();
+  const store = createCollectedStore(storage, { id: sequence('c') });
+  const group = await store.add({ tabs: [page('a'), page('b')] });
+  const set = storage.set;
+  await store.deleteSaved(group, 0);
+  storage.set = async () => { throw new Error('quota'); };
+  const current = await store.get(group.id);
+  await assert.rejects(store.deleteSaved(current), /quota/);
+  await assert.rejects(store.undoDeletion(), /quota/);
+  assert.deepEqual(await store.get(group.id), current);
+  storage.set = set;
+  await store.undoDeletion();
+  assert.deepEqual(await store.get(group.id), group);
+});

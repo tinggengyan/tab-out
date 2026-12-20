@@ -18,10 +18,47 @@ test('manifest keeps the original key and only the three core permissions', () =
   for (const field of ['host_permissions', 'optional_host_permissions', 'omnibox']) {
     assert.equal(manifest[field], undefined, `${field} must not be declared`);
   }
-  assert.equal(manifest.version, '3.0.0');
+  const packageVersion = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+  assert.equal(manifest.version, packageVersion);
   // The public key from the original fork (40579ec). It fixes the extension ID, so users keep
   // their storage. Inlined so the test also works in a shallow CI checkout.
   assert.equal(manifest.key, ORIGINAL_KEY);
+});
+
+test('the dashboard, toolbar and both Chrome locales use Tabode', () => {
+  assert.equal(manifest.name, '__MSG_appName__');
+  assert.equal(manifest.action.default_title, manifest.name);
+  assert.match(html, /<title>Tabode<\/title>/);
+  for (const locale of ['en', 'zh_CN']) {
+    const messages = JSON.parse(read(`_locales/${locale}/messages.json`));
+    assert.equal(messages.appName.message, 'Tabode');
+    assert.match(messages.commandSearch.message, /Tabode/);
+  }
+});
+
+test('the extension includes the original MIT license and the README credits the upstream author', () => {
+  const license = fs.readFileSync(path.join(root, 'LICENSE'), 'utf8');
+  assert.match(license, /Copyright \(c\) 2026 Zara Zhang/);
+  assert.equal(read('LICENSE'), license);
+  const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+  assert.ok(readme.includes('[Zara](https://x.com/zarazhangrui)'));
+  assert.ok(readme.includes('https://github.com/zarazhangrui/tab-out'));
+});
+
+test('toolbar and new tab use the extension artwork at the declared pixel sizes', () => {
+  assert.deepEqual(manifest.action.default_icon, manifest.icons);
+  for (const size of [16, 32, 48, 128]) {
+    const file = manifest.icons[size];
+    const png = fs.readFileSync(path.join(root, 'extension', file));
+    assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', file);
+    assert.equal(png.readUInt32BE(16), size, file + ' width');
+    assert.equal(png.readUInt32BE(20), size, file + ' height');
+  }
+  for (const size of [16, 32]) {
+    const icon = html.match(/<link\b[^>]*>/g).find(link =>
+      link.includes('rel="icon"') && link.includes(`sizes="${size}x${size}"`));
+    assert.ok(icon?.includes(`href="${manifest.icons[size]}"`), `new tab icon at ${size}px`);
+  }
 });
 
 test('one browser-level shortcut opens search, even from a new tab whose cursor is in the address bar', () => {
@@ -61,7 +98,7 @@ test('every literal getElementById (or searchEl) in app.js resolves to static ma
 const EXTERNAL_RESOURCE = /<script[^>]+src=["']https?:|<link[^>]+href=["']https?:|@import\s+url\(["']?https?:|url\(["']?https?:|s2\/favicons/;
 
 test('page markup, styles and scripts reference no external resources', () => {
-  for (const file of ['index.html', 'style.css', 'app.js', 'i18n.js']) {
+  for (const file of ['index.html', 'style.css', 'app.js', 'i18n.js', 'theme.js']) {
     assert.doesNotMatch(read(file), EXTERNAL_RESOURCE, `${file} loads an external resource`);
   }
 });
@@ -82,7 +119,7 @@ test('the page loads the lib modules before app.js', () => {
 test('app.js closes user tabs only through the undo controller', () => {
   const app = read('app.js');
   const direct = [...app.matchAll(/chrome\.tabs\.remove\(/g)].length;
-  // The single allowed direct call closes extra copies of Tab Out itself.
+  // The single allowed direct call closes extra copies of the dashboard itself.
   assert.equal(direct, 1, 'only closeTabOutDupes may call chrome.tabs.remove directly');
   assert.match(app, /createUndoController\(/);
   assert.match(html, /id="toastAction"/);

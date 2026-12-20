@@ -1,11 +1,11 @@
 {
   "appName": {
-    "message": "Tab Out"
+    "message": "Tabode"
   },
   "appDescription": {
-    "message": "Keep tabs on your tabs."
+    "message": "Group tabs across windows on your New Tab page. Find a page, close duplicates or stash tabs for later. Works locally."
   },
   "commandSearch": {
-    "message": "Open Tab Out search"
+    "message": "Open Tabode search"
   }
 }

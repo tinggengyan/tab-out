@@ -1,5 +1,25 @@
 # Changelog
 
+## 3.2.0 — 2026-12-20
+
+- Choose a specific tab to close or save when several tabs share a URL. Inspect each copy in its window and find the last one you viewed when you return. Tabode rechecks the list before closing.
+- Save a single link and close its tab in one click. Pinned tabs stay open. A failed save leaves the tab open. Reopening tabs restores URLs and may lose unsaved edits.
+- Undo deleting a stashed page or an entire group for 30 seconds, independently of reopening closed tabs. A quick second click in the same place no longer deletes the next entry.
+- Continue through long lists by keyboard and see more of the selected search title in narrow windows.
+- Added first-use guidance and explained screen sharing, local storage and optional search access in Settings. No additional permissions.
+
+## 3.1.0 — Local preview
+
+- Closing or stashing a site now fades out just its card. Cards below it move up without making other columns flash or reshuffle. Undo restores the site to its column when possible. With reduced motion enabled, updates are immediate.
+- Deleting a stashed group keeps the other groups expanded. A second click in the same spot no longer removes the next group as it moves up.
+- Fixed background New Tabs bringing another window to the front and interrupting automation. A background dashboard waits until its window has focus and the tab is selected before reusing the existing dashboard.
+- Renamed Tab Out to **Tabode**. Existing installations keep the same extension ID and local data. New backups use `tabode.config`, and older `tab-out.config` files still import.
+- Moved the dashboard footer credits into **Settings → About Tabode**, alongside the installed version and license.
+- Darkened section headings in light mode. Chinese headings use upright Songti, and English headings retain Newsreader italics.
+- Updated the Tabode icon across the toolbar, extension list and new tab page with a larger broom on a warm white background.
+- Reorder left sidebar shortcuts by dragging, using the right-click menu, or pressing Alt/Option + ↑ or ↓ on a focused shortcut. The order persists across reloads and backups.
+- Added dark mode for the dashboard, search, shortcuts and dialogs. Tabode follows the system appearance by default. Use the **Settings** gear next to **Search** to choose **System**, **Light** or **Dark**.
+
 ## 3.0.0 — 2026-11-24
 
 Back to the soul: open tabs grouped by site, closed, deduplicated or stashed in one click.

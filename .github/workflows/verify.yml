@@ -23,5 +23,5 @@ jobs:
       - run: npm run package
       - uses: actions/upload-artifact@v4
         with:
-          name: tab-out-extension
-          path: dist/tab-out-*-store.zip
+          name: tabode-extension
+          path: dist/tabode-*-store.zip

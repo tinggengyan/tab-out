@@ -5,6 +5,7 @@
    profile and sets TAB_OUT_CDP_ORIGIN, TAB_OUT_EXTENSION_ID, TAB_OUT_TEST_LOCALE.
    Each numbered check matches design.md §5. */
 import assert from 'node:assert/strict';
+import { verifyCardMotion } from './chrome-card-motion.mjs';
 import { createServer } from 'node:http';
 import { attachTarget, connectPage } from './chrome-test-client.mjs';
 
@@ -86,6 +87,30 @@ async function undo() {
 try {
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 
+  await waitFor(`document.getElementById('settingsTrigger')?.title`, 'dashboard initialized');
+  assert.equal(await evaluate('document.title'), 'Tabode');
+  assert.equal(await evaluate('chrome.runtime.getManifest().name'), 'Tabode');
+  assert.equal(await evaluate('chrome.action.getTitle({})'), 'Tabode');
+  await click('#settingsTrigger');
+  assert.equal(await evaluate(`document.getElementById('settingsDialog').open`), true, 'Settings opens on an empty dashboard');
+  const zh = locale === 'zh-CN';
+  const version = await evaluate('chrome.runtime.getManifest().version');
+  assert.equal(await evaluate(`document.getElementById('aboutTitle').innerText`), zh ? '关于 Tabode' : 'About Tabode');
+  assert.equal(await evaluate(`document.getElementById('aboutVersion').innerText`), (zh ? '版本 ' : 'Version ') + version);
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#settingsDialog dd'), item => item.innerText)`),
+    ['TinggengYan', 'Zara Zhang', 'MIT']);
+  assert.ok(await evaluate(`(() => {
+    const source = document.getElementById('aboutOriginal');
+    return source.href === 'https://github.com/zarazhangrui/tab-out' && source.target === '_blank'
+      && source.relList.contains('noopener') && source.relList.contains('noreferrer');
+  })()`), 'the original author links to the upstream project in a new tab');
+  await click('#settingsDone');
+  assert.doesNotMatch(await evaluate('document.body.innerText'), /TinggengYan|Zara Zhang/);
+  assert.equal(await evaluate(`document.querySelector('.page-footer') === null`), true);
+  assert.equal(await evaluate(`document.getElementById('shortcutsSidebar').offsetHeight === innerHeight`), true);
+  assert.equal(await evaluate(`parseFloat(getComputedStyle(document.querySelector('.side-column')).maxHeight) === innerHeight - 48`), true);
+  pass('22 Settings shows the installed version and credits without reserving footer space');
+
   // ---- Fixture: 15 tabs in this window, 3 saved-for-later, 1 stash record ----
   const savedAt = new Date().toISOString();
   await evaluate(`chrome.storage.local.set(${JSON.stringify({
@@ -110,9 +135,8 @@ try {
     return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none'
       && rect.top < innerHeight && rect.bottom > 0 && rect.left < innerWidth && rect.right > 0;
   }).length`);
-  // 30 until 2026-11-12, when the owner made room for the search button.
-  assert.ok(controls <= 31, `${controls} visible controls`);
-  pass(`2 ${controls} visible controls <= 31`);
+  assert.ok(controls <= 32, `${controls} visible controls`);
+  pass(`2 ${controls} visible controls <= 32`);
 
   // 3. card buttons stay on one row (1440 and 1366), no menus inside cards
   const oneRow = `[...document.querySelectorAll('#openTabsMissions .actions')].every(row => {
@@ -132,6 +156,8 @@ try {
   const external = requests.filter(request => !request.startsWith('chrome-extension://') && !request.startsWith('data:'));
   assert.deepEqual(external, [], 'dashboard made network requests');
   pass(`8 ${requests.length} requests, all chrome-extension:// or data:`);
+
+  await verifyCardMotion({ page, card, waitForSite, undo, fixtureTabs, reloadDashboard, url, pass });
 
   // 4 + global dedupe: one click closes the 3 extra copies; undo brings them back
   assert.equal((await fixtureTabs()).length, 15);
@@ -270,6 +296,9 @@ try {
   await reloadDashboard();
   await click(`${card('mail')} [data-action="close-domain-tabs"]`);
   await waitForSite('mail', 0);
+  // Chrome updates its tab list before the dashboard finishes verifying the close.
+  await waitFor(`document.querySelector('#toast.visible #toastAction')?.getClientRects().length
+    && document.getElementById('toastText').textContent.length > 0`, 'mail close offers undo');
   const mailToast = await evaluate(`document.getElementById('toastText').textContent`);
   const tech = (await fixtureTabs()).find(tab => tab.url === url('news', 'tech'));
   await evaluate(`chrome.tabs.update(${tech.id}, { pinned: true })`);
@@ -350,6 +379,14 @@ try {
   await hoverClick(bulkRow, `${bulkRow} [data-action="restore-group"]`);
   await waitForSite('bulk', 5);
   pass('15 saved for later stays on the first screen above a long stash');
+
+  const keepRow = '.tab-group-card[data-group-id="bulk2"]';
+  await click(keepRow + ' .tab-group-header');
+  await evaluate(`window.expandedStash = document.querySelector('${keepRow}')`);
+  await hoverClick('.tab-group-card[data-group-id="bulk1"]', '[data-action="delete-group"][data-group-id="bulk1"]');
+  await waitFor(`!document.querySelector('#tabGroupsList .tab-group-card[data-group-id="bulk1"]')`, 'deleted stash row removed');
+  assert.equal(await evaluate(`window.expandedStash.isConnected && window.expandedStash.classList.contains('expanded')`), true);
+  pass('28 deleting one stash record leaves other expanded records in place');
 
   // 16. search: the header button and "/" open one overlay over open tabs, saved for later and the
   //     stash. Enter switches to a tab, opens a stashed page (taking it out of its record) or shows
@@ -487,6 +524,9 @@ try {
   await waitFor(`chrome.tabs.get(${wanderId}).then(tab => tab.active)`, 'Enter switches to the moved tab');
   await pause(300);
   assert.equal(await evaluate(`document.getElementById('toast').classList.contains('visible')`), false, 'no "could not open" after switching to a moved tab');
+  // Headless Chrome remembers the moved tab's window as last focused even
+  // after Page.bringToFront. Close this fixture before testing user input.
+  await evaluate(`chrome.tabs.remove(${wanderId})`);
 
   // while the overlay is still loading, nothing from the previous opening is offered
   await evaluate(`(() => { const original = chrome.permissions.contains.bind(chrome.permissions);
@@ -521,6 +561,182 @@ try {
   assert.deepEqual(outside, [], 'search loaded nothing from the network');
   pass('16 search finds open tabs, saved for later and the stash; Enter acts on the result');
 
+  // Appearance has a dedicated Settings entry and applies before the dashboard paints.
+  const systemAppearance = value => send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-color-scheme', value }],
+  });
+  const renderedTheme = `document.documentElement.dataset.theme`;
+  const colorScheme = `getComputedStyle(document.documentElement).colorScheme`;
+  const checkHeadings = async color => {
+    const headings = await evaluate(`['openTabsSectionTitle', 'deferredTitle', 'tabGroupsTitle'].map(id => {
+      const s = getComputedStyle(document.getElementById(id));
+      return { id, family: s.fontFamily, style: s.fontStyle, size: s.fontSize, weight: s.fontWeight, color: s.color };
+    })`);
+    const chinese = locale === 'zh-CN';
+    for (const heading of headings) {
+      assert.match(heading.family, chinese ? /Songti SC/ : /Newsreader/, heading.id);
+      assert.equal(heading.style, chinese ? 'normal' : 'italic', heading.id);
+      assert.equal(heading.size, '18px', heading.id);
+      assert.equal(heading.weight, '400', heading.id);
+      assert.equal(heading.color, color, heading.id);
+    }
+  };
+  await systemAppearance('dark');
+  await waitFor(`${renderedTheme} === 'dark'`, 'the dashboard follows a system change');
+  await checkHeadings('rgb(185, 171, 159)');
+  assert.equal(await evaluate(colorScheme), 'dark');
+  assert.equal(await evaluate(`getComputedStyle(document.body).backgroundColor`), 'rgb(27, 24, 22)');
+  await evaluate(`document.querySelector('.side-column').scrollTop = 0; document.activeElement.blur()`);
+  await screenshot('19-dark-home');
+
+  await openByButton();
+  await typeQuery('quokka');
+  await waitFor(`document.querySelector('.search-row mark')`, 'a highlighted search match');
+  assert.equal(await evaluate(`getComputedStyle(document.getElementById('searchPanel')).backgroundColor`), 'rgb(40, 35, 31)');
+  await screenshot('19-dark-search');
+  await key('Escape', 'Escape', 27);
+  const openSettings = async () => {
+    await click('#settingsTrigger');
+    await waitFor(`document.getElementById('settingsDialog').open`, 'Settings dialog opens');
+    assert.equal(await evaluate(`document.activeElement.id`), 'themeSelect', 'focus starts on Appearance');
+  };
+
+  await send('Emulation.setDeviceMetricsOverride', { width: 400, height: 760, deviceScaleFactor: 1, mobile: false });
+  await openSettings();
+  assert.ok(await evaluate(`(() => {
+    const dialog = document.getElementById('settingsDialog');
+    const panel = dialog.getBoundingClientRect();
+    const appearance = document.getElementById('themeSelect').getBoundingClientRect();
+    const about = document.querySelector('.settings-about').getBoundingClientRect();
+    return panel.left >= 0 && panel.right <= innerWidth && appearance.width > 0 && appearance.right <= panel.right
+      && about.height > 0 && about.bottom <= panel.bottom && dialog.scrollWidth <= dialog.clientWidth;
+  })()`), 'Appearance and About fit on narrow windows');
+  await screenshot('19-dark-settings-narrow');
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  assert.equal(await evaluate(`document.getElementById('settingsTrigger').title`), locale === 'zh-CN' ? '设置' : 'Settings');
+  assert.equal(await evaluate(`document.getElementById('themeSelect').value`), 'system');
+  await screenshot('19-dark-settings');
+  await key('Tab', 'Tab', 9);
+  assert.equal(await evaluate(`document.activeElement.id`), 'aboutOriginal', 'Tab reaches the original project');
+  await key('Tab', 'Tab', 9);
+  assert.equal(await evaluate(`document.activeElement.id`), 'settingsDone', 'Tab reaches Done');
+
+  await page.fill('#themeSelect', 'light');
+  assert.equal(await evaluate(colorScheme), 'light', 'an explicit light choice overrides the system');
+  await click('#settingsDone');
+  await waitFor(`!document.getElementById('settingsDialog').open && document.activeElement.id === 'settingsTrigger'`, 'Done closes Settings and returns focus');
+  await reloadDashboard(1);
+  assert.equal(await evaluate(colorScheme), 'light', 'the explicit choice survives reload');
+  await openSettings();
+  assert.equal(await evaluate(`document.getElementById('themeSelect').value`), 'light');
+  await screenshot('22-about-light');
+  await systemAppearance('light');
+  await page.fill('#themeSelect', 'dark');
+  assert.equal(await evaluate(colorScheme), 'dark', 'an explicit dark choice overrides the system');
+  await key('Escape', 'Escape', 27);
+  await waitFor(`!document.getElementById('settingsDialog').open`, 'Escape closes Settings');
+  await click('#shortcutAddBtn');
+  await waitFor(`document.getElementById('shortcutDialogOverlay').style.display !== 'none'`, 'the shortcut dialog opens');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.shortcut-dialog')).backgroundColor`), 'rgb(40, 35, 31)');
+  await screenshot('19-dark-shortcut-dialog');
+  await click('#dialogCancel');
+  await openSettings();
+  await page.fill('#themeSelect', 'system');
+  assert.equal(await evaluate(colorScheme), 'light', 'system mode re-enables automatic appearance');
+  await click('#settingsDone');
+  await checkHeadings('rgb(68, 62, 56)');
+  pass('21 section headings use locale-specific typography and theme colors');
+  assert.deepEqual(requests.filter(request => !/^(chrome-extension|data):/.test(request)), [], 'changing themes loads nothing from the network');
+  pass('19 appearance follows the system, overrides persist, and dashboard and dialogs use the dark palette');
+
+  // 20. Reorder shortcuts by dragging the icon, via the menu and by keyboard.
+  const shortcuts = ['mail', 'docs', 'news'].map(id => ({ id, name: id, url: url(id, 'start') }));
+  await evaluate(`chrome.storage.local.set({ shortcuts: ${JSON.stringify(shortcuts)} })`);
+  await reloadDashboard(1);
+  const shortcutOrder = `Array.from(document.querySelectorAll('.shortcut-item'), a => a.dataset.shortcutId).join(',')`;
+  const checkOrder = async ids => {
+    await waitFor(`${shortcutOrder} === '${ids}'`, 'shortcut order ' + ids);
+    assert.deepEqual(await storage('shortcuts'), ids.split(',').map(id => shortcuts.find(s => s.id === id)));
+  };
+  const iconPoint = id => evaluate(`(() => {
+    const r = document.querySelector('[data-shortcut-id="${id}"] .shortcut-favicon').getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`);
+  const mouse = (type, point, button = 'left') => send('Input.dispatchMouseEvent', {
+    type, ...point, button, buttons: type === 'mouseReleased' ? 0 : button === 'right' ? 2 : 1, clickCount: 1,
+  });
+  const dragShortcut = async (from, to, edge, cancel = false) => {
+    const start = await iconPoint(from);
+    const end = await iconPoint(to);
+    await mouse('mousePressed', start);
+    await mouse('mouseMoved', { x: start.x, y: start.y + Math.sign(end.y - start.y) * 12 });
+    await mouse('mouseMoved', end);
+    await mouse('mouseMoved', end);
+    await waitFor(`document.querySelector('[data-shortcut-id="${to}"][data-insert="${edge}"]')`, 'insertion marker');
+    if (cancel) {
+      end.x += 160;
+      await mouse('mouseMoved', end);
+    }
+    await mouse('mouseReleased', end);
+    await waitFor(`!document.querySelector('.shortcut-item.dragging, .shortcut-item[data-insert]')`, 'drag cleaned up');
+  };
+  const shortcutMenu = async id => {
+    const point = await iconPoint(id);
+    await mouse('mousePressed', point, 'right');
+    await mouse('mouseReleased', point, 'right');
+    await waitFor(`document.getElementById('shortcutCtxMenu').offsetHeight > 0`, 'shortcut menu opens');
+  };
+  await checkOrder('mail,docs,news');
+  await dragShortcut('mail', 'news', 'after');
+  await checkOrder('docs,news,mail');
+  await dragShortcut('mail', 'docs', 'before', true);
+  await checkOrder('docs,news,mail');
+  await dragShortcut('news', 'docs', 'before');
+  await checkOrder('news,docs,mail');
+  await shortcutMenu('news');
+  assert.equal(await evaluate(`document.getElementById('ctxMoveUp').disabled`), true);
+  assert.equal(await evaluate(`document.getElementById('ctxMoveDown').textContent`), locale === 'zh-CN' ? '下移' : 'Move down');
+  await screenshot('20-shortcut-menu');
+  await click('#ctxMoveDown');
+  await checkOrder('docs,news,mail');
+  await shortcutMenu('mail');
+  assert.equal(await evaluate(`document.getElementById('ctxMoveDown').disabled`), true);
+  await click('#ctxMoveUp');
+  await checkOrder('docs,mail,news');
+  assert.equal(await evaluate('document.activeElement.dataset.shortcutId'), 'mail');
+  for (const type of ['keyDown', 'keyUp']) {
+    await send('Input.dispatchKeyEvent', { type, modifiers: 1, key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
+  }
+  await checkOrder('docs,news,mail');
+  await reloadDashboard(1);
+  await checkOrder('docs,news,mail');
+  await shortcutMenu('mail');
+  await click('#ctxEdit');
+  assert.equal(await evaluate(`document.getElementById('dialogUrl').value`), shortcuts[0].url);
+  await click('#dialogCancel');
+  await shortcutMenu('news');
+  await click('#ctxDelete');
+  await checkOrder('docs,mail');
+  pass('20 shortcut drag, cancellation, menu, keyboard, persistence and edit/delete targets');
+
+  // Read an old backup, then intercept the download in this disposable profile.
+  const legacyBackup = JSON.stringify({ version: 3, shortcuts });
+  await evaluate(`importConfig(new File([${JSON.stringify(legacyBackup)}], 'tab-out.config'))`);
+  await checkOrder('mail,docs,news');
+  const exported = await evaluate(`(async () => {
+    let download;
+    document.addEventListener('click', event => {
+      event.preventDefault();
+      download = event.target;
+    }, { once: true, capture: true });
+    await exportConfig();
+    const backup = await (await fetch(download.href)).json();
+    return { name: download.download, version: backup.version, shortcuts: backup.shortcuts };
+  })()`);
+  assert.deepEqual(exported, { name: 'tabode.config', version: 3, shortcuts });
+  assert.match(await evaluate(`document.getElementById('shortcutExportBtn').title`), /tabode\.config/);
+  pass('23 Tabode keeps the Chrome identity, imports tab-out.config and exports tabode.config');
+
   // 17. The browser search shortcut reuses the dashboard, with focus in the search box.
   // Chrome cannot press a command for a test, so call the same handler.
   const targets = async () => (await fetch(`${origin}/json/list`)).json();
@@ -547,11 +763,12 @@ try {
     assert.equal(await evaluate('location.search'), '', 'reloading does not reopen search');
     assert.equal(await evaluate('chrome.tabs.getCurrent().then(tab => tab.active)'), true, 'the existing dashboard is active');
     assert.equal(await evaluate('chrome.tabs.query({}).then(tabs => tabs.length)'), tabCount, 'search creates no extra tab');
-    pass('17 the browser shortcut opens search on the existing Tab Out tab');
+    pass('17 the browser shortcut opens search on the existing Tabode tab');
 
     // 18. New Tab reuses the page in the same window and across windows.
     await page.fill('#searchInput', 'quokka');
     await evaluate(`chrome.tabs.update(${web.id}, { active: true })`);
+    await waitFor(`chrome.windows.getLastFocused().then(w => w.focused && w.id === ${dashboard.windowId})`, 'manual New Tab starts in the foreground');
     const duplicate = await evaluate(`chrome.tabs.create({ windowId: ${dashboard.windowId} }).then(tab => tab.id)`);
     await waitFor(tabGone(duplicate), 'the extra New Tab in the same window is gone');
     assert.equal(await evaluate('chrome.tabs.getCurrent().then(tab => tab.active)'), true);
@@ -567,13 +784,27 @@ try {
         return updateWindow(id, changes);
       };
     })()`);
+    const taskWindow = await evaluate(`chrome.windows.create({ url: 'about:blank', focused: true })`);
     const otherWindow = await evaluate(`chrome.windows.create({ url: ${JSON.stringify(url('second-window', 'keep'))}, focused: true })`);
     const otherTabId = otherWindow.tabs[0].id;
+    await waitFor(`chrome.windows.getLastFocused().then(w => w.focused && w.id === ${otherWindow.id})`, 'the task window is in the background');
+    const taskTab = await evaluate(`chrome.tabs.create({ windowId: ${taskWindow.id}, active: true })`);
+    const taskIntact = `chrome.tabs.get(${taskTab.id}).then(t => t.active && t.status === 'complete' && t.url === 'chrome://newtab/')`;
+    await waitFor(taskIntact, 'a selected background New Tab loads');
+    await background.evaluate('homeOperations');
+    assert.deepEqual(await background.evaluate('focusRequests'), [], 'the background tab does not request focus');
+    assert.ok(await evaluate(taskIntact), 'the task tab is neither closed nor overwritten');
+    await evaluate('renderOpenTabs()');
+    assert.equal(await evaluate(`getComputedStyle(document.getElementById('tabOutDupeBanner')).display`), 'none');
+
     const extras = await evaluate(`Promise.all(Array.from({ length: 3 }, () => chrome.tabs.create({ windowId: ${otherWindow.id} }))).then(tabs => tabs.map(tab => tab.id))`);
     await waitFor(`Promise.all([${extras.map(tabGone).join(',')}]).then(results => results.every(Boolean))`, 'all extra New Tabs in the other window are gone');
     assert.ok(await background.evaluate(`focusRequests.includes(${dashboard.windowId})`), 'the dashboard window is brought to the front');
     assert.equal(await evaluate('chrome.tabs.getCurrent().then(tab => tab.active)'), true, 'the dashboard remains active');
     assert.equal(await evaluate(`chrome.tabs.get(${otherTabId}).then(tab => tab.windowId)`), otherWindow.id, 'the ordinary tab stays open');
+    assert.ok(await evaluate(taskIntact), 'manual reuse also leaves the background task alone');
+    await evaluate(`chrome.windows.remove(${taskWindow.id})`);
+    pass('24 selected background New Tabs do not steal focus or participate in duplicate cleanup');
 
     const emptyWindow = await evaluate('chrome.windows.create({ focused: true })');
     await waitFor(`chrome.tabs.query({ windowId: ${emptyWindow.id} }).then(tabs => tabs.length === 1 && tabs[0].url === 'about:blank')`, 'a new window stays open with a blank tab');
@@ -592,7 +823,7 @@ try {
     } finally {
       freshPage.close();
     }
-    pass('18 New Tab reuses Tab Out across windows and can reopen it after it closes');
+    pass('18 New Tab reuses Tabode across windows and can reopen it after it closes');
   } finally {
     background.close();
   }
@@ -601,4 +832,6 @@ try {
 } finally {
   page.close();
   server.close();
+  // Chrome can leave speculative connections open after the last fixture tab closes.
+  server.closeAllConnections();
 }

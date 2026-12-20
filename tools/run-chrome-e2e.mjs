@@ -23,17 +23,20 @@ async function chromeBinary() {
 // The home guard, run once per interface language, then search with bookmarks and history
 // granted; each suite gets its own disposable profile.
 // `--home-only` is accepted for the npm script and is also the default.
+const source = resolve(process.env.TABODE_EXTENSION_DIR || 'extension');
 const suites = [
   { name: 'home-zh-CN', script: 'tools/chrome-home-e2e.mjs', locale: 'zh-CN' },
   { name: 'home-en', script: 'tools/chrome-home-e2e.mjs', locale: 'en-US' },
   { name: 'search-granted', script: 'tools/chrome-search-e2e.mjs', locale: 'zh-CN', granted: true },
-];
+  { name: 'quality-zh-CN', script: 'tools/chrome-quality-e2e.mjs', locale: 'zh-CN' },
+  { name: 'quality-en', script: 'tools/chrome-quality-e2e.mjs', locale: 'en-US' },
+].filter(suite => !process.argv.includes('--quality-only') || suite.name.startsWith('quality-'));
 
 // A headless browser cannot click Chrome's permission prompt, so the granted suite loads a copy
 // whose optional permissions are made required. The key stays, so the extension ID does too.
 async function grantedCopy() {
   const directory = await mkdtemp(join(tmpdir(), 'tab-out-granted-'));
-  await cp(resolve('extension'), directory, { recursive: true });
+  await cp(source, directory, { recursive: true });
   const file = join(directory, 'manifest.json');
   const copy = JSON.parse(await readFile(file, 'utf8'));
   copy.permissions = [...copy.permissions, ...copy.optional_permissions];
@@ -45,7 +48,7 @@ const suiteNames = suites.map(suite => suite.name);
 const output = resolve(process.env.TAB_OUT_TEST_ARTIFACTS || await mkdtemp(join(tmpdir(), 'tab-out-verification-')));
 await mkdir(output, { recursive: true });
 const binary = await chromeBinary();
-const manifest = JSON.parse(await readFile(resolve('extension/manifest.json'), 'utf8'));
+const manifest = JSON.parse(await readFile(join(source, 'manifest.json'), 'utf8'));
 const extensionId = createHash('sha256').update(Buffer.from(manifest.key, 'base64')).digest('hex').slice(0, 32)
   .replace(/[0-9a-f]/g, value => String.fromCharCode(97 + parseInt(value, 16)));
 const results = [];
@@ -54,7 +57,7 @@ for (const { name, script, locale, granted } of suites) {
   const profile = await mkdtemp(join(tmpdir(), `tab-out-${name}-`));
   const directory = join(output, name);
   await mkdir(directory, { recursive: true });
-  const extensionPath = granted ? await grantedCopy() : resolve('extension');
+  const extensionPath = granted ? await grantedCopy() : source;
   let chromeLog = '';
   const chrome = spawn(binary, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
     '--window-size=1440,900', '--user-data-dir=' + profile, '--disable-extensions-except=' + extensionPath,

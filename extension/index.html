@@ -3,8 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Tab Out</title>
+  <title>Tabode</title>
+  <link rel="icon" type="image/png" sizes="16x16" href="icons/icon16.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/icon32.png">
 
+  <script src="theme.js"></script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -31,6 +34,8 @@
 
 <!-- Custom context menu for shortcuts -->
 <div class="shortcut-ctx-menu" id="shortcutCtxMenu" style="display:none">
+  <button class="ctx-menu-item" data-ctx-action="up" id="ctxMoveUp"></button>
+  <button class="ctx-menu-item" data-ctx-action="down" id="ctxMoveDown"></button>
   <button class="ctx-menu-item" data-ctx-action="edit" id="ctxEdit"></button>
   <button class="ctx-menu-item ctx-menu-danger" data-ctx-action="delete" id="ctxDelete"></button>
 </div>
@@ -58,7 +63,7 @@
 
 
   <!-- ================================================================
-       TAB OUT DUPES BANNER — appears when you have extra Tab Out tabs open
+       DUPLICATE DASHBOARD BANNER — appears when you have extra Tabode tabs open
        Hidden by default; app.js shows it when dupeTabOutCount > 1
        ================================================================ -->
   <div class="tab-cleanup-banner" id="tabOutDupeBanner" style="display:none">
@@ -88,6 +93,9 @@
         <!-- The one search entry on the page; "/" opens the same overlay -->
         <button class="search-trigger" id="searchTrigger" type="button" aria-keyshortcuts="/">
           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" /></svg><span id="searchTriggerLabel"></span><kbd>/</kbd>
+        </button>
+        <button class="search-trigger settings-trigger" id="settingsTrigger" type="button" aria-haspopup="dialog" aria-controls="settingsDialog">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.7" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.09a2 2 0 0 1-1-1.74v-.51a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
         </button>
         <div class="section-line"></div>
         <div class="section-count" id="openTabsSectionCount"></div>
@@ -146,9 +154,38 @@
 </div><!-- end .container -->
 </div><!-- end .page-wrapper -->
 
-<footer class="page-footer">
-  Tab Out by TinggengYan based on <a href="https://x.com/zarazhangrui" target="_top">Zara</a>
-</footer>
+<dialog class="settings-dialog" id="settingsDialog" aria-labelledby="settingsTitle">
+  <h2 id="settingsTitle"></h2>
+  <div class="theme-setting">
+    <label for="themeSelect" id="themeLabel"></label>
+    <select id="themeSelect" autofocus>
+      <option value="system"></option>
+      <option value="light"></option>
+      <option value="dark"></option>
+    </select>
+  </div>
+  <section class="settings-about" aria-labelledby="aboutTitle">
+    <div class="about-heading">
+      <img src="icons/icon48.png" width="40" height="40" alt="">
+      <div>
+        <h3 id="aboutTitle"></h3>
+        <p id="aboutVersion"></p>
+      </div>
+    </div>
+    <dl>
+      <dt id="aboutDeveloper"></dt>
+      <dd>TinggengYan</dd>
+      <dt id="aboutCredits"></dt>
+      <dd><a id="aboutOriginal" href="https://github.com/zarazhangrui/tab-out" target="_blank" rel="noopener noreferrer">Zara Zhang</a></dd>
+      <dt id="aboutLicense"></dt>
+      <dd>MIT</dd>
+    </dl>
+    <p id="aboutPrivacy"></p>
+  </section>
+  <form class="shortcut-dialog-actions" method="dialog">
+    <button class="shortcut-dialog-btn save" id="settingsDone"></button>
+  </form>
+</dialog>
 
 <!-- ================================================================
      SEARCH — one overlay over open tabs, saved for later, stash and,
@@ -181,17 +218,22 @@
   </div>
 </div>
 
-<!-- ================================================================
-     TOAST — floats above everything, used for action confirmations
-     Hidden by default via CSS (opacity:0, translateY)
-     ================================================================ -->
-<div class="toast" id="toast">
-  <!-- Checkmark circle icon (Heroicons outline) -->
-  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
-    <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
-  </svg>
-  <span id="toastText"></span>
-  <button class="toast-action" id="toastAction" data-action="undo-last" style="display:none"></button>
+<!-- Temporary interaction surfaces outside the live dashboard columns -->
+<dialog id="copyDialog" aria-labelledby="copyHeading" aria-describedby="copyWarning"></dialog>
+<div class="toast-stack" aria-live="polite">
+  <div class="toast" id="notice"></div>
+  <div class="toast has-action" id="deletionToast">
+    <span id="deletionText"></span>
+    <button class="toast-action" id="deleteUndo" data-action="undo-deletion"></button>
+  </div>
+  <div class="toast" id="toast">
+    <!-- Checkmark circle icon (Heroicons outline) -->
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
+      <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+    </svg>
+    <span id="toastText"></span>
+    <button class="toast-action" id="toastAction" data-action="undo-last" style="display:none"></button>
+  </div>
 </div>
 
 <!-- Optional grouping overrides (LOCAL_LANDING_PAGE_PATTERNS, LOCAL_CUSTOM_GROUPS) -->
@@ -210,6 +252,8 @@
 <script src="lib/search.js"></script>
 
 <!-- Main dashboard logic — loads last so the DOM is ready -->
+<script src="copy-picker.js"></script>
+<script src="card-list.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

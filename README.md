@@ -1,8 +1,8 @@
-# Tab Out
+# Tabode
 
 **Keep tabs on your tabs.**
 
-Tab Out turns Chrome’s new tab page into a live dashboard for open pages across your windows. Find an open page, close duplicates, or set tabs aside to reopen later. The interface is available in English and Simplified Chinese.
+Tabode (formerly Tab Out) turns Chrome’s new tab page into a live dashboard for open pages across your windows. Find an open page, close duplicates, or set tabs aside to reopen later. The interface is available in English and Simplified Chinese.
 
 [Download the latest release](https://github.com/tinggengyan/tab-out/releases/latest) · [Changelog](CHANGELOG.md) · [Privacy policy](docs/PRIVACY.md)
 
@@ -15,7 +15,7 @@ Tab Out turns Chrome’s new tab page into a live dashboard for open pages acros
 
 If you install from source, clone [this repository](https://github.com/tinggengyan/tab-out) and select its `extension/` folder in step 3.
 
-To update an existing installation, download the new ZIP and replace the files in your existing extension folder. For a Git checkout, run `git pull`. Then click **Reload** on Tab Out in `chrome://extensions` and refresh the dashboard.
+To upgrade from Tab Out or an earlier Tabode release, export a backup, keep your existing installation and replace the files in its folder with the contents of the new ZIP. For a Git checkout, run `git pull`. Then open `chrome://extensions`, click **Reload** on the existing extension and refresh the dashboard. The name changes to Tabode and your saved data stays in place.
 
 ### Upgrading from 2.x
 
@@ -23,10 +23,18 @@ Update and reload your existing installation to keep its local data. On first la
 
 ## Manage tabs
 
-- **One dashboard per Chrome profile.** Pressing `⌘T` on Mac, `Ctrl+T` on Windows or Linux, or clicking **+** returns to the existing Tab Out page, even in another window. Once you close it, the next new tab opens a fresh dashboard. The attribution stays at the bottom as you scroll.
+- **One dashboard per Chrome profile.** Pressing `⌘T` on Mac, `Ctrl+T` on Windows or Linux, or clicking **+** returns to the existing Tabode page, even in another window. Once you close it, the next new tab opens a fresh dashboard.
+- **Background windows stay in the background.** If another app or an automation opens a New Tab in a background window, Tabode leaves it alone. If you bring that window forward while the dashboard is still selected, Tabode resumes normal reuse. If the task has moved on to a website, that page stays open.
 - **See open pages by site.** Cards update as tabs change, including in other windows. Click a page to switch to an open copy. The **Homepages** card gathers landing pages such as Gmail, X, LinkedIn, GitHub and YouTube. Localhost tab labels show their port numbers.
-- **Close, deduplicate or stash.** Use a site card or the actions above the grid to work across windows. A badge such as `(2x)` marks repeated URLs. The **×** beside a page closes its unpinned copies across windows. Tab cleanup skips pinned tabs. **Close all** asks for confirmation the first time, and **Undo** can reverse the latest close or stash operation for 30 seconds.
-- **Reopen pages later.** **Save for later** adds a page to a checklist and closes its unpinned copies. Checking off an entry moves it into the searchable archive. **Stashed** lets you reopen individual pages or a whole batch. Restoring a batch skips pages that are already open.
+- **Close the right tab.** For a single unpinned tab, **×** closes it. A badge like `(2x)` means the same URL is open more than once. Choose a copy by window and position or explicitly close all unpinned copies. **Go to tab** lets you check a draft first. When you return, look for **Last viewed**. Press **Esc** to cancel.
+- **Save for later.** The bookmark button saves one link to the checklist and closes that tab in one click. A pinned tab stays open. When several tabs share the URL, choose which to save and close. If saving fails, the tab stays open. Check off a saved link to move it to the searchable archive.
+- **Clean up a site or all windows.** Site and dashboard buttons close, deduplicate or stash multiple tabs directly. Pinned tabs stay open. **Close all** asks for confirmation the first time. Expand a long list with **Enter** or **Space** to continue at the first newly shown title.
+- **Keep your place as you clean up.** When you close a site, only the cards below it move up. Columns can finish at different heights until you reload the dashboard or resize it enough to change the column count. Tabode respects your system’s reduced motion setting.
+- **Stash and restore.** Reopen a page or a whole group from **Stashed**. Restoring a group skips pages already open. Removing a page or deleting a group leaves the rest of the list in place.
+
+**Two independent 30-second actions** are available on the current dashboard. **Reopen tabs** reverses the latest close, deduplication, stash or save-and-close. **Undo deletion** puts the latest removed stash entry or group back in the list without opening pages. A new action of the same kind replaces the earlier one. Reloading or closing the dashboard clears both.
+
+Save any drafts before cleaning up. Reopening a URL may not recover unsaved edits.
 
 ## Search
 
@@ -36,11 +44,17 @@ Search includes open tabs, **Saved for later** and **Stashed**. Use the arrow ke
 
 To include bookmarks and browsing history, click **Turn on** in the search panel and approve Chrome’s read access. To revoke both permissions, clear the search field and click **Turn off** in the same panel.
 
+## Settings
+
+Tabode follows your system appearance by default. Click the **Settings** gear next to **Search** and choose **System**, **Light** or **Dark** under **Appearance**. Tabode remembers your choice on this device.
+
+**About Tabode** explains cross-window visibility and optional permissions. It also shows the installed version, developer, original author and license. Click the original author's name to open the original project on GitHub.
+
 ## Shortcuts and backups
 
-In a wide window, use **+** in the left sidebar to add a site shortcut. Right-click a shortcut to edit or delete it.
+In a wide window, use **+** in the left sidebar to add a site shortcut. Drag shortcuts up or down to reorder them, or right-click one to **Move up**, **Move down**, edit or delete it. With a shortcut focused, press **Alt** (**Option** on Mac) + **↑** or **↓** to move it. Tabode saves the order locally and includes it in backups.
 
-**Export** downloads a `tab-out.config` backup of your shortcuts, saved-for-later list and stashed groups. **Import** replaces any shortcut and saved-for-later lists included in the file and merges its stashed groups with yours. Import also accepts backups from the original extension and v2.3.
+**Export** downloads a `tabode.config` backup of your shortcuts, saved-for-later list and stashed groups. **Import** replaces any shortcut and saved-for-later lists included in the file and merges its stashed groups with yours. You can import existing `tab-out.config` files, including backups from the original extension and v2.3, without renaming them.
 
 For an unpacked installation, edit [`extension/config.js`](extension/config.js) to add **Homepages** patterns or define custom site groups. See the [grouping implementation](extension/lib/grouping.js) for the supported rule fields.
 
@@ -52,18 +66,20 @@ Chrome loads the HTML, CSS and JavaScript directly from `extension/`. Use Node.j
 nvm use
 npm test            # Unit and integration tests
 npm run check       # JavaScript syntax checks
-npm run e2e:home    # Chrome end-to-end tests for the dashboard and search
+npm run e2e:home    # Chrome end-to-end tests for the dashboard, search and recovery
 npm run package     # Extension ZIP in dist/
 ```
 
-`npm run e2e:home` looks for Chrome for Testing in the Puppeteer cache and runs with disposable profiles. Set `CHROME_FOR_TESTING=<binary>` to specify a browser binary and `TAB_OUT_TEST_ARTIFACTS=<dir>` to keep screenshots. See [the verification guide](CLAUDE.md#commands) for what the suites cover.
+`npm run e2e:home` looks for Chrome for Testing in the Puppeteer cache and runs with disposable profiles. Set `CHROME_FOR_TESTING=<binary>` to specify a browser binary and `TAB_OUT_TEST_ARTIFACTS=<dir>` to keep screenshots. Set `TABODE_EXTENSION_DIR=<extracted-folder>` to test an unpacked ZIP. The granted-search suite uses a temporary copy with optional permissions pre-granted. See [the verification guide](CLAUDE.md#commands) for what the suites cover.
 
 ## Privacy
 
-Tab Out processes tab and search data on your device. Saved lists and shortcuts stay in Chrome’s local extension storage. The dashboard uses Chrome’s local site icon cache and bundled fonts. See the [privacy policy](docs/PRIVACY.md) for details.
+**Screen sharing** can expose tab titles from other windows in the same Chrome profile, saved links and stashed groups when your dashboard is visible. Tabode processes tab and search data on your device. Saved lists and shortcuts stay in Chrome’s local extension storage. The dashboard uses Chrome’s local site icon cache and bundled fonts. See the [privacy policy](docs/PRIVACY.md) for details.
 
 ## License
 
 [MIT](LICENSE)
 
 Built by [Zara](https://x.com/zarazhangrui), rebuilt by TinggengYan
+
+[Original Tab Out project on GitHub](https://github.com/zarazhangrui/tab-out)

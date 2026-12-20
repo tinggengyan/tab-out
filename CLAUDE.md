@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What This Is
 
-Tab Out 3.0 is a Chrome Manifest V3 extension that overrides the new tab page. Its whole job, which the owner calls its soul, is:
+Tabode is a Chrome Manifest V3 extension that overrides the new tab page. Its whole job, which the owner calls its soul, is:
 
 - show open tabs grouped by site;
 - close a site, close duplicates, or stash a site in one click;
@@ -24,26 +24,30 @@ npm test                      # node --test: tests/unit + tests/integration (~0.
 node --test tests/unit/close-undo.test.js                          # one file
 node --test --test-name-pattern="pinned" tests/unit/grouping.test.js   # one test
 npm run check                 # node --check over extension/, tools/, tests/
-npm run e2e:home              # home guard (zh-CN + en) + granted search suite, headless Chrome for Testing
-npm run package               # dist/tab-out-3.0.0-store.zip
+npm run e2e:home              # home and quality (zh-CN + en), granted search in Chrome for Testing
+npm run package               # dist/tabode-<version>-store.zip
 ```
 
 `npm run e2e:home` (`tools/run-chrome-e2e.mjs` → `tools/chrome-home-e2e.mjs`) needs Chrome for Testing in `~/.cache/puppeteer/chrome` or `CHROME_FOR_TESTING=<binary>`. It runs each language in a disposable profile. `TAB_OUT_TEST_ARTIFACTS=<dir>` keeps the screenshots. It asserts the design.md §5 checks:
 
 - first card ≤ 100px from the top;
-- ≤ 31 visible controls on the first screen (30 until the owner added the search button on 2026-11-12);
+- ≤ 32 visible controls on the first screen, including Search and Settings;
 - card buttons on one row at 1440 and 1366;
 - zero http(s) requests from the page;
-- each core action takes one click and can be undone;
+- single unpinned tabs take one click to close or save, repeated URLs require an explicit choice;
 - titles are escaped;
 - the v2.3 → v3 migration works;
 - pages opened or closed in another window appear without a reload (scenario 14, a regression guard rather than a §5 check);
 - with 12 stash records, every saved-for-later item is still on the first screen and stash rows stay compact (scenario 15);
 - search opens by button and `/`, finds open tabs, saved for later and the stash, and Enter acts on each kind of result, with no network requests (scenario 16);
 - the search shortcut opens search with the cursor in the box on the existing dashboard (scenario 17; the test calls the service worker's `openSearchFromShortcut`, since Chrome cannot press a command for a test);
-- opening New Tab in the same or another window returns to the existing dashboard, and closing the dashboard lets a new one open (scenario 18).
+- opening New Tab in the same or another window returns to the existing dashboard, and closing the dashboard lets a new one open (scenario 18);
+- Settings opens from the homepage gear, works without open tabs, and keeps the appearance picker reachable by keyboard. Appearance follows the system and remembers manual choices (scenario 19).
+- Card motion checks in `tools/chrome-card-motion.mjs` and the home suite watch original nodes, positions and opacity across the delayed refresh. They cover double clicks, pinned survivors, reduced motion, deleting a stash record, repeated closes through the empty state and closing a tall card in a narrow window (scenarios 25–30).
 
-A third suite, `tools/chrome-search-e2e.mjs`, runs search with bookmarks and history granted. A headless browser cannot click Chrome's permission prompt, so the runner loads a copy of `extension/` whose optional permissions are made required (same key, same ID). The prompt itself is checked by hand.
+A third suite, `tools/chrome-search-e2e.mjs`, runs search with bookmarks and history granted. A headless browser cannot click Chrome's permission prompt, so the runner loads a copy of `extension/` whose optional permissions are made required (same key, same ID). The prompt itself requires manual testing.
+
+`tools/chrome-quality-e2e.mjs` checks duplicate selection and drafts across windows and within a window, stash deletion and both recovery actions, keyboard navigation, narrow layouts, failed saves and native leave-page prompts (scenarios 31–39). Run `node tools/run-chrome-e2e.mjs --quality-only` for these two suites. Set `TABODE_EXTENSION_DIR` to the extracted candidate folder to check a packaged build.
 
 CI (`.github/workflows/verify.yml`, every push and PR) runs `npm test`, `npm run check`, a grep for remote scripts and inline handlers, and `npm run package`. It does not run the browser suite, so run `npm run e2e:home` locally before merging UI changes.
 
@@ -51,7 +55,7 @@ Manual testing: load `extension/` unpacked. Refresh the new tab after page chang
 
 ## Architecture
 
-- `extension/index.html` loads classic scripts in this order: `config.js` → `i18n.js` → `lib/*.js` → `app.js`. There are no ES modules.
+- `extension/index.html` loads classic scripts in this order: `theme.js` → `config.js` → `i18n.js` → `lib/*.js` → `copy-picker.js` → `card-list.js` → `app.js`. There are no ES modules.
 - `extension/lib/*.js` holds the pure, testable logic. Each file is an IIFE that merges its exports into `globalThis.TabOutLib`, sets `module.exports` for Node tests, and resolves dependencies via `require()` under Node or `TabOutLib` in the page. Load order in `index.html` must respect those dependencies (`config-io` needs `collected-store`).
 
   | File | Responsibility |
@@ -64,14 +68,17 @@ Manual testing: load `extension/` unpacked. Refresh the new tab after page chang
   | `live-refresh.js` | `createRefreshScheduler`. Folds bursts of tab events into at most one re-render per 200ms. It waits while an action or a close animation runs, skips while the page is hidden, and catches up on `visibilitychange`. |
   | `config-io.js` | Export format v3. Import also accepts the original v1 file and the 2.x backup. |
 
-- `renderOpenTabs()` in `app.js` redraws the site cards and the header. It runs after actions and, via `live-refresh.js`, whenever `chrome.tabs.onCreated` / `onRemoved` / `onReplaced` / `onUpdated` (url, title or pinned) fire in any window. It keeps expanded "+N more" rows and keyboard focus, and leaves the "inbox zero" state on screen after the last card closes.
+- `copy-picker.js` identifies copies by their exact tab IDs, positions, windows, URLs and pinned states. Recheck the snapshot after saving and before closing. Pinned tabs stay open.
+- `collected-store.js` keeps a separate 30-second undo for deleting a stash record or one of its entries. Only restore the snapshot if it would preserve later changes.
+- `card-list.js` reuses existing cards by domain or stash ID. On a group close it records the browser’s column assignments before removing the target. Resize rebalances the cards only when the available column count changes. Keep the short close animation separate from the live tab update.
+- `renderOpenTabs()` in `app.js` updates changed site cards and the header. It runs after actions and, via `live-refresh.js`, whenever `chrome.tabs.onCreated` / `onRemoved` / `onReplaced` / `onUpdated` (url, title or pinned) fire in any window. It keeps expanded "+N more" rows and keyboard focus, and leaves the "inbox zero" state on screen after the last card closes.
 - The search overlay (static markup in `index.html`, `hidden` until opened) is driven by the SEARCH section of `app.js`: it loads its sources on every open, asks for the optional `history` and `bookmarks` permissions only from the Turn on button, gives them back from Turn off (Chrome has no switch for optional API permissions), and never writes to bookmarks or history.
 - `extension/app.js` renders the page and handles every `data-action` click through document-level event delegation. Close and stash actions run one at a time (`exclusive()`), and an action that closed nothing leaves the current undo toast alone. The actions are:
   - site cards: `close-domain-tabs`, `collect-domain-tabs`, `dedup-keep-one`;
   - header: `dedup-all`, `collect-all-tabs`, `close-all-open-tabs`;
   - right column: stash and save-for-later actions;
-  - toast: `undo-last`.
-- `extension/background.js` keeps the toolbar badge up to date and reuses the Tab Out page across windows. The dashboard registers with the worker on load, so only a New Tab actually showing Tab Out triggers cleanup. The worker activates the existing page and removes extra dashboard tabs. If an extra is the last tab of a window, the worker leaves that window open with a blank tab.
+  - toast: `undo-last`, `undo-deletion`.
+- `extension/background.js` keeps the toolbar badge up to date and reuses the Tabode page across windows. A selected dashboard in the foreground can reuse the confirmed home. The worker keeps its tab ID in `chrome.storage.session` across worker restarts. A background window can temporarily host a new tab until the user focuses that window and selects the dashboard. Never treat `tab.active` alone as user intent. The worker removes duplicates in the source window and leaves a blank tab if removing the last tab would close it. See `tests/unit/background-home.test.js` and browser scenarios 17, 18 and 24.
 - The browser search command (`open-search`) loads `index.html?search` into the existing dashboard or opens it next to the current tab when needed. A page the extension loads gets the keyboard even if the command started in the address bar, and `app.js` opens search and drops `?search`.
 - `tests/integration/static-contract.test.js` guards these invariants:
   - permissions are exactly `tabs, storage, favicon`, optional permissions exactly `history, bookmarks`, the only command is `open-search`, and the manifest `key` is unchanged (it fixes the extension ID, so users keep their storage);

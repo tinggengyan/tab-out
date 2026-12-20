@@ -71,6 +71,8 @@
   }
 
   function createCollectedStore(storageArea, { now = defaultNow, id = defaultId } = {}) {
+    // One short-lived deletion, independent of closing or reopening browser tabs.
+    let deletion = null;
     async function read() {
       const { [KEY]: records } = await storageArea.get(KEY);
       return Array.isArray(records) ? records : [];
@@ -116,6 +118,46 @@
         const [page] = record.tabs.splice(index, 1);
         await write(record.tabs.length ? records : records.filter(item => item !== record));
         return page;
+      },
+      async deleteSaved(expected, index = null) {
+        const records = await read();
+        const position = records.findIndex(record => record.id === expected.id);
+        const before = records[position];
+        // Never apply a stale row index to the item that moved into its place.
+        if (!before || JSON.stringify(before) !== JSON.stringify(expected)) return false;
+        if (index !== null && !before.tabs[index]) return false;
+        const after = index === null || before.tabs.length === 1 ? null :
+          { ...before, tabs: before.tabs.filter((_, i) => i !== index) };
+        if (after) records[position] = after;
+        else records.splice(position, 1);
+        const nextId = records[position]?.id;
+        await write(records);
+        deletion = { before, after, nextId, expires: Date.parse(now()) + 30000 };
+        return true;
+      },
+      forgetDeletion() { deletion = null; },
+      async undoDeletion() {
+        const entry = deletion;
+        if (!entry || Date.parse(now()) >= entry.expires) {
+          deletion = null;
+          return { status: 'expired' };
+        }
+        const { before, after, nextId } = entry;
+        const records = await read();
+        const position = records.findIndex(record => record.id === before.id);
+        const current = records[position] || null;
+        if (JSON.stringify(current) !== JSON.stringify(after) ||
+            (before.sourceId && records.some(r => r.id !== before.id && r.sourceId === before.sourceId))) {
+          return { status: 'conflict' };
+        }
+        if (after) records[position] = before;
+        else {
+          const next = records.findIndex(record => record.id === nextId);
+          records.splice(next < 0 ? records.length : next, 0, before);
+        }
+        await write(records);
+        deletion = null;
+        return { status: 'restored', id: before.id };
       },
       async merge(incoming) {
         const { records, added } = mergeBySource(await read(), incoming);

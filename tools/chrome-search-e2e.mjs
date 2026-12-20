@@ -77,7 +77,7 @@ try {
     return bar.title;
   })()`);
   await send('Page.reload');
-  await waitFor(`document.getElementById('searchTrigger').getBoundingClientRect().width > 0`, 'dashboard rendered');
+  await waitFor(`document.getElementById('searchTrigger')?.getBoundingClientRect().width > 0`, 'dashboard rendered');
   requests.length = 0;
 
   // 1. once granted there is no grant card, and one query reaches bookmarks and history
@@ -96,7 +96,7 @@ try {
   assert.ok(bookmarks.includes('Quokka bookmark') && bookmarks.includes(`${barTitle} › Animals`), `bookmark with its folder: ${bookmarks}`);
   assert.ok(!bookmarks.includes('bookmarklet'), 'javascript: bookmarks are left out');
   const fileAccess = await evaluate(`chrome.extension.isAllowedFileSchemeAccess()`);
-  assert.equal(bookmarks.includes('Quokka local file'), fileAccess, `file: bookmarks appear only when Chrome lets Tab Out open them (file access ${fileAccess})`);
+  assert.equal(bookmarks.includes('Quokka local file'), fileAccess, `file: bookmarks appear only when Chrome lets Tabode open them (file access ${fileAccess})`);
   pass(`2 bookmarks show their folder; bookmarklets are left out; file: only with file access (${fileAccess})`);
 
   // 3. history leaves out the page that is already open and lists the newest visit first
@@ -134,7 +134,7 @@ try {
   const fresh = await connectPage(origin, dashboardUrl);
   try {
     await fresh.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-    await fresh.waitFor(`document.getElementById('searchTrigger').getBoundingClientRect().width > 0`, 'dashboard rendered');
+    await fresh.waitFor(`document.getElementById('searchTrigger')?.getBoundingClientRect().width > 0`, 'dashboard rendered');
     await fresh.click('#searchTrigger');
     await fresh.waitFor(`!document.getElementById('searchGranted').hidden`, 'the overlay says bookmarks and history are on');
     assert.equal(await fresh.evaluate(`document.getElementById('searchGrant').hidden`), true, 'no grant card while on');

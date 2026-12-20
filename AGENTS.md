@@ -1,6 +1,6 @@
-# AGENTS.md -- Tab Out: Setup & Onboarding Guide for Coding Agents
+# AGENTS.md -- Tabode: Setup & Onboarding Guide for Coding Agents
 
-You're installing **Tab Out** for the user. Your job is not just to set it up -- it's to get them excited about using it.
+You're installing **Tabode** for the user. Your job is not just to set it up -- it's to get them excited about using it.
 
 ---
 
@@ -8,7 +8,7 @@ You're installing **Tab Out** for the user. Your job is not just to set it up --
 
 Before doing anything technical, tell the user what they're about to get:
 
-> **Tab Out** replaces your new tab page with a clean dashboard of everything you have open, grouped by domain.
+> **Tabode** replaces your new tab page with a clean dashboard of everything you have open, grouped by domain.
 >
 > Here's what makes it great:
 > - **See all your open tabs at a glance** grouped by domain on a grid
@@ -16,7 +16,7 @@ Before doing anything technical, tell the user what they're about to get:
 > - **Close tabs with style** satisfying swoosh sound + confetti burst
 > - **Duplicate detection** flags when you have the same page open twice
 > - **Click any tab title to jump to it** even across different Chrome windows
-> - **Save for later** bookmark individual tabs to a checklist before closing them
+> - **Save for later** save a link and close the tab in one click. Pinned tabs stay open
 > - **100% local** no server, no accounts, no data sent anywhere
 >
 > It's just a Chrome extension. Setup takes about 1 minute.
@@ -26,7 +26,7 @@ Before doing anything technical, tell the user what they're about to get:
 ## Step 1 -- Clone the repo
 
 ```bash
-git clone https://github.com/zarazhangrui/tab-out.git
+git clone https://github.com/tinggengyan/tab-out.git
 cd tab-out
 ```
 
@@ -60,7 +60,7 @@ open "chrome://extensions"
 > 3. A file picker will open. **Press Cmd+Shift+G** (Mac) or **Ctrl+L** (Windows/Linux) to open the "Go to folder" bar, then **paste** the path I copied (Cmd+V / Ctrl+V) and press Enter.
 > 4. Click **"Select"** or **"Open"** and the extension will install.
 >
-> You should see "Tab Out" appear in your extensions list.
+> You should see "Tabode" appear in your extensions list.
 
 **Also**, open the file browser directly to the extension folder as a fallback:
 - macOS: `open extension/`
@@ -73,16 +73,17 @@ open "chrome://extensions"
 
 Once the extension is loaded:
 
-> You're all set! Open a **new tab** and you'll see Tab Out.
+> You're all set! Open a **new tab** and you'll see Tabode.
 >
 > Here's how it works:
 > 1. **Your open tabs are grouped by domain** in a grid layout.
 > 2. **Homepages** (Gmail inbox, X home, YouTube, etc.) are in their own group at the top.
 > 3. **Click any tab title** to jump directly to that tab.
-> 4. **Click the X** next to any tab to close just that one (with swoosh + confetti).
-> 5. **Click "Close all N tabs"** on a group to close the whole thing.
-> 6. **Duplicate tabs** are flagged with an amber "(2x)" badge. Click "Close duplicates" to keep one copy.
-> 7. **Save a tab for later** by clicking the bookmark icon before closing it. Saved tabs appear in the sidebar.
+> 4. **Click ×** to close a tab. If several tabs share the URL, check the window and choose which copy to close.
+> 5. **Close a site** to close its unpinned tabs across windows.
+> 6. **Duplicate tabs** are flagged with an amber "(2x)" badge. Deduplicate to keep one copy or all pinned copies.
+> 7. **Save for later** saves one link and closes the chosen tab. Pinned tabs stay open.
+> 8. **Reopen tabs** and **Undo deletion** each protect the latest action of their kind for 30 seconds. Save drafts before closing pages.
 >
 > That's it! No server to run, no config files. Everything works right away.
 
@@ -90,7 +91,7 @@ Once the extension is loaded:
 
 ## Key Facts
 
-- Tab Out is a pure Chrome extension. No server, no Node.js, no npm.
+- Tabode is a pure Chrome extension. No server, no Node.js, no npm.
 - Saved tabs are stored in `chrome.storage.local` (persists across sessions).
 - 100% local. No data is sent to any external service.
 - To update: `cd tab-out && git pull`, then reload the extension in `chrome://extensions`.

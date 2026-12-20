@@ -1,11 +1,11 @@
 {
   "appName": {
-    "message": "Tab Out"
+    "message": "Tabode"
   },
   "appDescription": {
-    "message": "标签页一目了然。"
+    "message": "在新标签页按站点整理各窗口的标签。快速搜索、关闭重复页或收纳稍后再看，数据保存在本机。"
   },
   "commandSearch": {
-    "message": "打开 Tab Out 搜索"
+    "message": "打开 Tabode 搜索"
   }
 }

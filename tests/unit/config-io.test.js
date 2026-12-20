@@ -15,6 +15,12 @@ test('parseImport accepts v3 export round-trip', () => {
   assert.deepEqual(parseImport(JSON.parse(JSON.stringify(exported))), { shortcuts, deferred, collectedGroups });
 });
 
+test('shortcut backups preserve the custom order even for identical names', () => {
+  const ordered = ['3', '1', '2'].map(id => ({ id, name: 'Docs', url: 'https://docs.test/' + id }));
+  const backup = JSON.stringify(buildExport({ shortcuts: ordered }));
+  assert.deepEqual(parseImport(JSON.parse(backup)).shortcuts, ordered);
+});
+
 test('parseImport converts v1 tabGroups', () => {
   const parsed = parseImport({ version: 1, shortcuts, deferred, tabGroups: [{ id: '1716', savedAt: '2026-05-21T00:00:00.000Z', tabs: [{ url: 'https://a.test/', title: 'A' }] }] });
   assert.deepEqual(parsed.shortcuts, shortcuts);

@@ -1,5 +1,5 @@
 /* ================================================================
-   Tab Out — Dashboard App (Pure Extension Edition)
+   Tabode — Dashboard App (Pure Extension Edition)
 
    This file is the brain of the dashboard. Now that the dashboard
    IS the extension page (not inside an iframe), it can call
@@ -22,7 +22,14 @@ const {
 } = TabOutLib;
 
 // Every close goes through this controller so it can be undone for 30 seconds.
-const undoController = createUndoController({ tabsApi: chrome.tabs, windowsApi: chrome.windows });
+const undoController = createUndoController({
+  tabsApi: chrome.tabs, windowsApi: chrome.windows,
+  onLateClose(count, meta) {
+    const message = meta.kind === 'defer' ? tPlural('toast.savedOne', 'toast.savedMany', count)
+      : tPlural('toast.closedOne', 'toast.closedMany', count);
+    showToast(message, { undo: true });
+  },
+});
 
 
 /* ----------------------------------------------------------------
@@ -34,31 +41,29 @@ const undoController = createUndoController({ tabsApi: chrome.tabs, windowsApi: 
 
 // All open tabs — populated by fetchOpenTabs()
 let openTabs = [];
+let hadPages = false;
 
-/**
- * fetchOpenTabs()
- *
- * Reads all currently open browser tabs directly from Chrome.
- * Sets the extensionId flag so we can identify Tab Out's own pages.
- */
+// Only offer manual duplicate cleanup in this window. Another window may
+// still be waiting for its first navigation in a background task.
+function isLocalHome(tab, windowId) {
+  const url = tab.pendingUrl || tab.url;
+  return tab.windowId === windowId &&
+    (url === chrome.runtime.getURL('index.html') || url === 'chrome://newtab/');
+}
+
 async function fetchOpenTabs() {
   try {
-    const extensionId = chrome.runtime.id;
-    // The new URL for this page is now index.html (not newtab.html)
-    const newtabUrl = `chrome-extension://${extensionId}/index.html`;
-
-    const tabs = await chrome.tabs.query({});
+    const [tabs, current] = await Promise.all([chrome.tabs.query({}), chrome.tabs.getCurrent()]);
     openTabs = tabs.map(t => ({
       id:       t.id,
       // A tab reopened a moment ago may not have committed its URL yet
-      url:      t.url || t.pendingUrl,
+      url:      t.pendingUrl || t.url,
       title:    t.title,
       windowId: t.windowId,
       index:    t.index,
       active:   t.active,
       pinned:   t.pinned,
-      // Flag Tab Out's own pages so we can detect duplicate new tabs
-      isTabOut: t.url === newtabUrl || t.url === 'chrome://newtab/',
+      isTabOut: isLocalHome(t, current?.windowId),
     }));
   } catch {
     // chrome.tabs API unavailable (shouldn't happen in an extension page)
@@ -99,30 +104,11 @@ async function focusTab(url) {
   await chrome.windows.update(match.windowId, { focused: true });
 }
 
-/**
- * closeTabOutDupes()
- *
- * Closes all duplicate Tab Out new-tab pages except the current one.
- */
 async function closeTabOutDupes() {
-  const extensionId = chrome.runtime.id;
-  const newtabUrl = `chrome-extension://${extensionId}/index.html`;
-
-  const allTabs = await chrome.tabs.query({});
-  const currentWindow = await chrome.windows.getCurrent();
-  const tabOutTabs = allTabs.filter(t =>
-    t.url === newtabUrl || t.url === 'chrome://newtab/'
-  );
-
-  if (tabOutTabs.length <= 1) return;
-
-  // Keep the active Tab Out tab in the CURRENT window — that's the one the
-  // user is looking at right now. Falls back to any active one, then the first.
-  const keep =
-    tabOutTabs.find(t => t.active && t.windowId === currentWindow.id) ||
-    tabOutTabs.find(t => t.active) ||
-    tabOutTabs[0];
-  const toClose = tabOutTabs.filter(t => t.id !== keep.id).map(t => t.id);
+  const current = await chrome.tabs.getCurrent();
+  if (!current?.active) return;
+  const tabs = await chrome.tabs.query({ windowId: current.windowId });
+  const toClose = tabs.filter(t => t.id !== current.id && isLocalHome(t, current.windowId)).map(t => t.id);
   if (toClose.length > 0) await chrome.tabs.remove(toClose);
   await fetchOpenTabs();
 }
@@ -286,6 +272,7 @@ function playCloseSound() {
  * Pure CSS + JS, no libraries.
  */
 function shootConfetti(x, y) {
+  if (reducedMotion.matches) return;
   const colors = [
     '#c8713a', // amber
     '#e8a070', // amber light
@@ -361,14 +348,16 @@ function shootConfetti(x, y) {
 function animateCardOut(card) {
   if (!card) return;
 
+  siteList.invalidate(card);
   const rect = card.getBoundingClientRect();
   shootConfetti(rect.left + rect.width / 2, rect.top + rect.height / 2);
 
   card.classList.add('closing');
   setTimeout(() => {
+    if (!card.classList.contains('closing')) return;
     card.remove();
     checkAndShowEmptyState();
-  }, 300);
+  }, reducedMotion.matches ? 0 : 300);
 }
 
 /**
@@ -376,22 +365,32 @@ function animateCardOut(card) {
  *
  * Brief pop-up notification at the bottom of the screen.
  */
-let toastTimer = null;
+let toastTimer;
+let noticeTimer;
 function showToast(message, { undo = false } = {}) {
-  const toast  = document.getElementById('toast');
+  const toast = document.getElementById('toast');
+  // Feedback for saving a pinned link, errors, etc. must never steal an Undo.
+  if (!undo && toast.matches('.visible.has-action')) {
+    const notice = document.getElementById('notice');
+    notice.textContent = message;
+    notice.classList.add('visible');
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => notice.classList.remove('visible'), 2500);
+    return;
+  }
   const action = document.getElementById('toastAction');
   document.getElementById('toastText').textContent = message;
-  action.textContent   = t('btn.undo');
+  action.textContent = t('toast.reopen');
   action.style.display = undo ? '' : 'none';
   toast.classList.toggle('has-action', undo);
   toast.classList.add('visible');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.remove('visible'), undo ? 30000 : 2500);
+  toastTimer = setTimeout(hideToast, undo ? 30000 : 2500);
 }
 
 function hideToast() {
   clearTimeout(toastTimer);
-  document.getElementById('toast').classList.remove('visible');
+  document.getElementById('toast').classList.remove('visible', 'has-action');
 }
 
 /**
@@ -404,9 +403,9 @@ function checkAndShowEmptyState() {
   if (!missionsEl) return;
 
   const remaining = missionsEl.querySelectorAll('.mission-card:not(.closing)').length;
-  if (remaining > 0) return;
+  if (remaining > 0 || missionsEl.querySelector('.missions-empty-state')) return;
 
-  missionsEl.innerHTML = `
+  missionsEl.insertAdjacentHTML('beforeend', `
     <div class="missions-empty-state">
       <div class="empty-checkmark">
         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
@@ -416,7 +415,7 @@ function checkAndShowEmptyState() {
       <div class="empty-title">${t('empty.inboxZero')}</div>
       <div class="empty-subtitle">${t('empty.youAreFree')}</div>
     </div>
-  `;
+  `);
 
   const countEl = document.getElementById('openTabsSectionCount');
   if (countEl) countEl.textContent = t('empty.zeroDomains');
@@ -661,6 +660,18 @@ const ICONS = {
    IN-MEMORY STORE FOR OPEN-TAB GROUPS
    ---------------------------------------------------------------- */
 let domainGroups = [];
+const siteList = createCardList(document.getElementById('openTabsMissions'), {
+  multiColumn: true,
+  keyOf: group => group.domain,
+  render: renderDomainCard,
+  // Tab indices change across many sites on every close. Only these fields
+  // affect the visible rows, duplicate badges and actions.
+  signature: group => JSON.stringify([group.label, group.tabs.map(tab => [tab.id, tab.url, tab.title, tab.pinned])]),
+});
+const stashList = createCardList(document.getElementById('tabGroupsList'), {
+  keyOf: group => group.id,
+  render: renderStashCard,
+});
 
 
 /* ----------------------------------------------------------------
@@ -680,7 +691,7 @@ function getRealTabs() {
 /**
  * checkTabOutDupes()
  *
- * Counts how many Tab Out pages are open. If more than 1,
+ * Counts how many Tabode pages are open. If more than 1,
  * shows a banner offering to close the extras.
  */
 function checkTabOutDupes() {
@@ -705,6 +716,8 @@ function checkTabOutDupes() {
    ---------------------------------------------------------------- */
 
 function renderPageChip(tab, label, count) {
+  const saveLabel = t(count > 1 ? 'copy.save' : tab.pinned ? 'copy.saveOnly' : 'copy.saveOne');
+  const closeLabel = t(count > 1 ? 'copy.close' : tab.pinned ? 'copy.pinned' : 'btn.closeThisTab');
   const dupeTag   = count > 1 ? ` <span class="chip-dupe-badge">(${count}x)</span>` : '';
   const chipClass = count > 1 ? ' chip-has-dupes' : '';
   const safeUrl   = escapeHtml(tab.url || '');
@@ -714,10 +727,10 @@ function renderPageChip(tab, label, count) {
       ${icon ? `<img class="chip-favicon" src="${icon}" alt="">` : ''}
       <span class="chip-text">${safeLabel}</span>${dupeTag}
       <div class="chip-actions">
-        <button class="chip-action chip-save" data-action="defer-single-tab" data-tab-url="${safeUrl}" data-tab-title="${safeLabel}" title="${t('btn.saveForLater')}">
+        <button class="chip-action chip-save" data-action="defer-single-tab" data-tab-url="${safeUrl}" data-tab-title="${safeLabel}" aria-label="${saveLabel}" data-hint="${saveLabel}">
           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M17.593 3.322c1.1.128 1.907 1.077 1.907 2.185V21L12 17.25 4.5 21V5.507c0-1.108.806-2.057 1.907-2.185a48.507 48.507 0 0 1 11.186 0Z" /></svg>
         </button>
-        <button class="chip-action chip-close" data-action="close-single-tab" data-tab-url="${safeUrl}" title="${t('btn.closeThisTab')}">
+        <button class="chip-action chip-close" data-action="close-single-tab" data-tab-url="${safeUrl}" aria-label="${closeLabel}" title="${closeLabel}" ${tab.pinned && count === 1 ? 'disabled' : ''}>
           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" /></svg>
         </button>
       </div>
@@ -737,9 +750,9 @@ function buildOverflowChips(hiddenTabs, urlCounts = {}) {
 
   return `
     <div class="page-chips-overflow" style="display:none">${hiddenChips}</div>
-    <div class="page-chip page-chip-overflow clickable" data-action="expand-chips">
+    <button type="button" class="page-chip page-chip-overflow clickable" data-action="expand-chips">
       <span class="chip-text">${t('overflow.more', { n: hiddenTabs.length })}</span>
-    </div>`;
+    </button>`;
 }
 
 
@@ -756,6 +769,7 @@ function buildOverflowChips(hiddenTabs, urlCounts = {}) {
 function renderDomainCard(group) {
   const tabs      = group.tabs || [];
   const tabCount  = tabs.length;
+  const closable = collectableTabs(tabs).length;
   const isLanding = group.domain === '__landing-pages__';
   const stableId  = 'domain-' + group.domain.replace(/[^a-z0-9]/g, '-');
   const siteName  = escapeHtml(isLanding ? t('label.homepages') : (group.label || friendlyDomain(group.domain)));
@@ -799,10 +813,12 @@ function renderDomainCard(group) {
   // switches to the short labels; the full text stays in title/aria-label.
   let actionsHtml = cardActionButton({
     action: 'close-domain-tabs', domainId: stableId, className: 'close-tabs', icon: ICONS.close,
-    full: tPlural('btn.closeAll', 'btn.closeAllPlural', tabCount), short: t('btn.closeAllShort', { n: tabCount }),
+    full: closable === tabCount ? tPlural('btn.closeAll', 'btn.closeAllPlural', tabCount)
+      : tPlural('btn.closeUnpinnedOne', 'btn.closeUnpinned', closable),
+    short: t('btn.closeAllShort', { n: closable }),
   }) + cardActionButton({
     action: 'collect-domain-tabs', domainId: stableId, className: 'collect', icon: ICONS.stash,
-    full: t('btn.collect'), short: t('btn.collect'),
+    full: tPlural('btn.stashOne', 'btn.stashN', closable), short: t('btn.collect'),
   });
 
   if (hasDupes) {
@@ -897,7 +913,7 @@ async function renderDeferredColumnInner() {
     }
 
   } catch (err) {
-    console.warn('[tab-out] Could not load saved tabs:', err);
+    console.warn('[Tabode] Could not load saved tabs:', err);
     column.style.display = 'none';
   }
 }
@@ -959,17 +975,7 @@ function renderArchiveItem(item) {
    MAIN DASHBOARD RENDERER
    ---------------------------------------------------------------- */
 
-/**
- * renderStaticDashboard()
- *
- * The main render function:
- * 1. Paints greeting + date
- * 2. Fetches open tabs via chrome.tabs.query()
- * 3. Groups tabs by domain (with landing pages pulled out to their own group)
- * 4. Renders domain cards
- * 5. Updates footer stats
- * 6. Renders the "Saved for Later" checklist
- */
+// Localize the dashboard and render open tabs, saved items and stashed groups.
 async function renderStaticDashboard() {
   // --- Set document language ---
   const htmlRoot = document.getElementById('htmlRoot');
@@ -1002,22 +1008,17 @@ async function renderStaticDashboard() {
   await renderTabGroups();
 }
 
-/**
- * renderOpenTabs()
- *
- * Re-reads every open tab and redraws the site cards and the header.
- * Also runs on its own whenever tabs change in any window, so it keeps
- * expanded "+N more" rows open and the keyboard focus on the same page.
- */
-async function renderOpenTabs() {
+// A live browser event can follow our own action. Reconcile by domain so
+// the second snapshot leaves unchanged cards and their focus intact.
+let lastSummary = '';
+async function renderOpenTabs({ closingDomain } = {}) {
+  await fetchOpenTabs();
   const missions = document.getElementById('openTabsMissions');
   const expanded = new Set([...missions.querySelectorAll('.page-chips-overflow')]
     .filter(overflow => overflow.style.display === 'contents')
-    .map(overflow => overflow.closest('.mission-card')?.dataset.domainId));
+    .map(overflow => overflow.closest('.mission-card')?.dataset.cardKey));
   const focusedUrl = document.activeElement?.closest?.('#openTabsMissions .page-chip')?.dataset.tabUrl;
 
-  // --- Fetch tabs ---
-  await fetchOpenTabs();
   const realTabs = getRealTabs();
 
   // --- Group tabs by site (homepages first; overrides come from config.js) ---
@@ -1028,42 +1029,48 @@ async function renderOpenTabs() {
 
   // --- Render domain cards ---
   const openTabsSection      = document.getElementById('openTabsSection');
-  const openTabsMissionsEl   = document.getElementById('openTabsMissions');
   const openTabsSectionCount = document.getElementById('openTabsSectionCount');
   const openTabsSectionTitle = document.getElementById('openTabsSectionTitle');
 
-  if (domainGroups.length > 0 && openTabsSection) {
-    if (openTabsSectionTitle) openTabsSectionTitle.textContent = t('section.openTabs');
+  openTabsSection.style.display = 'block';
+  const title = t('section.openTabs');
+  if (openTabsSectionTitle.textContent !== title) openTabsSectionTitle.textContent = title;
+  if (domainGroups.length > 0) {
+    hadPages = true;
     const extraCopies = duplicateTabIds(realTabs).length;
+    const closable = collectableTabs(realTabs).length;
+    const closeLabel = closable === realTabs.length ? tPlural('btn.closeAll', 'btn.closeAllPlural', closable)
+      : tPlural('btn.closeUnpinnedOne', 'btn.closeUnpinned', closable);
     const summary = `${tPlural('label.tab', 'label.tabs', realTabs.length)} · ${tPlural('label.domain', 'label.domains', domainGroups.length)}`;
-    openTabsSectionCount.innerHTML = `<span class="section-summary">${escapeHtml(summary)}</span>`
-      + (extraCopies > 0 ? `<button class="action-btn dedup-btn" data-action="dedup-all">${escapeHtml(t('btn.dedupAll', { n: extraCopies }))}</button>` : '')
-      + `<button class="action-btn collect" data-action="collect-all-tabs">${ICONS.stash}${escapeHtml(t('tabGroups.collectAll'))}</button>`
-      + `<button class="action-btn close-tabs" data-action="close-all-open-tabs">${ICONS.close}${escapeHtml(t('btn.closeEverything'))}</button>`;
-    openTabsMissionsEl.innerHTML = domainGroups.map(g => renderDomainCard(g)).join('');
-    openTabsSection.style.display = 'block';
-    fitCardActions();
-  } else if (openTabsSection && !missions.querySelector('.missions-empty-state')) {
-    // Keep "inbox zero" on screen once the last card has been closed.
-    openTabsSection.style.display = 'none';
+    const summaryHtml = `<span class="section-summary">${escapeHtml(summary)}</span>`
+      + (extraCopies > 0 ? `<button class="action-btn dedup-btn" data-action="dedup-all">${escapeHtml(tPlural('btn.dedupOne', 'btn.dedupAll', extraCopies))}</button>` : '')
+      + `<button class="action-btn collect" data-action="collect-all-tabs">${ICONS.stash}${tPlural('btn.stashOne', 'btn.stashN', closable)}</button>`
+      + `<button class="action-btn close-tabs" data-action="close-all-open-tabs">${ICONS.close}${closeLabel}</button>`;
+    if (lastSummary !== summaryHtml || !openTabsSectionCount.firstElementChild) {
+      openTabsSectionCount.innerHTML = summaryHtml;
+      lastSummary = summaryHtml;
+    }
+    const changed = siteList.update(domainGroups, closingDomain);
+    for (const overflow of missions.querySelectorAll('.page-chips-overflow')) {
+      const card = overflow.closest('.mission-card');
+      if (!expanded.has(card.dataset.cardKey)) continue;
+      overflow.style.display = 'contents';
+      card.querySelector('[data-action="expand-chips"]')?.remove();
+    }
+    if (focusedUrl && document.activeElement === document.body) {
+      missions.querySelector(`.page-chip[data-tab-url="${CSS.escape(focusedUrl)}"]`)?.focus({ preventScroll: true });
+    }
+    if (changed) fitCardActions();
+  } else if (!missions.querySelector('.missions-empty-state')) {
+    siteList.update([], closingDomain);
+    if (hadPages) checkAndShowEmptyState();
+    else missions.innerHTML = `<p class="missions-empty-state first-visit">${t('empty.start')}</p>`;
+    openTabsSectionCount.textContent = t('empty.zeroDomains');
   }
 
-  missions.querySelectorAll('.mission-card').forEach(card => {
-    if (!expanded.has(card.dataset.domainId)) return;
-    const overflow = card.querySelector('.page-chips-overflow');
-    if (!overflow) return;
-    overflow.style.display = 'contents';
-    card.querySelector('[data-action="expand-chips"]')?.remove();
-  });
-  if (focusedUrl) missions.querySelector(`.page-chip[data-tab-url="${CSS.escape(focusedUrl)}"]`)?.focus();
-
-  // Hide broken favicons (inline onerror blocked by extension CSP)
-  missions.querySelectorAll('.chip-favicon').forEach(img => {
-    img.addEventListener('error', () => { img.style.display = 'none'; }, { once: true });
-  });
-
-  // --- Check for duplicate Tab Out tabs ---
+  // --- Check for duplicate Tabode tabs ---
   checkTabOutDupes();
+  await copyPicker.refresh();
 }
 
 async function renderDashboard() {
@@ -1088,8 +1095,8 @@ function siteLabel(group) {
   return group.domain === '__landing-pages__' ? t('label.homepages') : (group.label || friendlyDomain(group.domain));
 }
 
-function findDomainGroup(domainId) {
-  return domainGroups.find(g => 'domain-' + g.domain.replace(/[^a-z0-9]/g, '-') === domainId);
+function findDomainGroup(card) {
+  return domainGroups.find(group => group.domain === card?.dataset.cardKey);
 }
 
 function animateChipOut(chip, { confetti = false } = {}) {
@@ -1098,35 +1105,33 @@ function animateChipOut(chip, { confetti = false } = {}) {
     const rect = chip.getBoundingClientRect();
     shootConfetti(rect.left + rect.width / 2, rect.top + rect.height / 2);
   }
+  siteList.invalidate(chip.closest('.mission-card'));
   chip.classList.add('closing');
   chip.style.transition = 'opacity 0.2s, transform 0.2s';
   chip.style.opacity    = '0';
   chip.style.transform  = 'scale(0.8)';
   setTimeout(() => {
+    if (!chip.isConnected) return;
     chip.remove();
-    document.querySelectorAll('.mission-card').forEach(c => {
+    document.querySelectorAll('#openTabsMissions .mission-card').forEach(c => {
       if (c.querySelectorAll('.page-chip[data-action="focus-tab"]').length === 0) animateCardOut(c);
     });
-  }, 200);
+  }, reducedMotion.matches ? 0 : 200);
 }
 
-// After a whole site was closed or stashed: animate its card away, unless a
-// pinned tab stayed open — then re-render so the card shows what is left.
-async function afterSiteClosed(card, group, result) {
-  await fetchOpenTabs();
-  if (result.closed > 0) playCloseSound();
-  if (result.skippedPinned > 0) { await renderDashboard(); return; }
-  if (card) animateCardOut(card);
-  const idx = domainGroups.indexOf(group);
-  if (idx !== -1) domainGroups.splice(idx, 1);
+// Read the actual survivors, including any newly pinned or opened tabs.
+async function afterSiteClosed(group, result) {
+  if (!result.closed) return;
+  playCloseSound();
+  await renderOpenTabs({ closingDomain: group.domain });
 }
 
-async function closeAndRerender(tabs, meta, message) {
+async function closeAndRerender(tabs, meta) {
   const result = await undoController.close(tabs, meta);
-  if (result.closed === 0) return;
+  if (result.closed === 0) return showToast(t('toast.notClosed'));
   playCloseSound();
   await renderDashboard();
-  showToast(message, { undo: true });
+  showToast(tPlural('toast.closedOne', 'toast.closedMany', result.closed), { undo: true });
 }
 
 // "Close all" asks once ever; after that, undo is the safety net.
@@ -1152,6 +1157,7 @@ async function confirmCloseAllOnce(count) {
 const EXCLUSIVE_ACTIONS = new Set([
   'close-single-tab', 'defer-single-tab', 'collect-domain-tabs', 'close-domain-tabs',
   'dedup-keep-one', 'dedup-all', 'close-all-open-tabs', 'collect-all-tabs', 'undo-last',
+  'remove-group-tab', 'delete-group', 'undo-deletion', 'restore-group', 'restore-group-tab',
 ]);
 let actionInProgress = false;
 async function exclusive(action, run) {
@@ -1161,17 +1167,76 @@ async function exclusive(action, run) {
   try { await run(); } finally { actionInProgress = false; }
 }
 
+// A double click can land on a different site's button as it moves up.
+// Block only a repeated pointer press at that spot. A click on another
+// part of the dashboard, a keyboard action or Undo still works immediately.
+let lastGroupPress = null;
+document.addEventListener('click', e => {
+  if (!e.detail) return;
+  const action = e.target.closest('[data-action]')?.dataset.action;
+  const previous = lastGroupPress;
+  const { timeStamp, clientX, clientY } = e;
+  lastGroupPress = null;
+  if (previous && timeStamp - previous.timeStamp < 400 &&
+      Math.hypot(clientX - previous.clientX, clientY - previous.clientY) <= 5 && !['undo-last', 'undo-deletion'].includes(action)) {
+    lastGroupPress = previous;
+    e.stopImmediatePropagation();
+    return;
+  }
+  if (['close-domain-tabs', 'collect-domain-tabs', 'delete-group', 'remove-group-tab',
+       'close-single-tab', 'defer-single-tab'].includes(action)) {
+    lastGroupPress = { timeStamp, clientX, clientY };
+  }
+}, true);
+
 document.addEventListener('click', (e) => {
   // Walk up the DOM to find the nearest element with data-action
   const actionEl = e.target.closest('[data-action]');
   if (!actionEl) return;
   const action = actionEl.dataset.action;
-  return exclusive(action, () => handleAction(e, actionEl, action));
+  exclusive(action, () => handleAction(e, actionEl, action))
+    .catch(() => showToast(t('copy.error')));
 });
+
+const copyPicker = createCopyPicker({
+  run: fn => exclusive('close-single-tab', fn),
+  apply: applyPageAction,
+  notify: showToast,
+});
+
+async function applyPageAction(targets, expected, saving, button) {
+  const tab = targets[0];
+  let saved;
+  if (saving) {
+    try {
+      saved = await saveTabForLater({ url: tab.url, title: tab.title || tab.url });
+    } catch {
+      showToast(t('toast.failedToSave'));
+      return;
+    }
+  }
+  const meta = saving ? { kind: 'defer', deferredId: saved.id } : { kind: 'single' };
+  // The save can take time. Revalidate the entire row immediately before closing.
+  const result = await undoController.close(targets, meta, expected);
+  if (saving) await renderDeferredColumn();
+  if (!result.closed) {
+    const label = saving ? (tab.pinned ? 'toast.savedForLater' : 'toast.savedOpen')
+      : (result.changed ? 'copy.changed' : 'toast.notClosed');
+    showToast(t(label));
+    await renderOpenTabs();
+    return;
+  }
+  if (!saving) playCloseSound();
+  const message = saving ? tPlural('toast.savedOne', 'toast.savedMany', result.closed)
+    : tPlural('toast.closedOne', 'toast.closedMany', result.closed);
+  showToast(message, { undo: true });
+  if (button?.isConnected) animateChipOut(button.closest('.page-chip'), { confetti: !saving });
+  else await renderOpenTabs();
+}
 
 async function handleAction(e, actionEl, action) {
 
-  // ---- Close duplicate Tab Out tabs ----
+  // ---- Close duplicate Tabode tabs ----
   if (action === 'close-tabout-dupes') {
     await closeTabOutDupes();
     playCloseSound();
@@ -1192,6 +1257,7 @@ async function handleAction(e, actionEl, action) {
     const overflowContainer = actionEl.parentElement.querySelector('.page-chips-overflow');
     if (overflowContainer) {
       overflowContainer.style.display = 'contents';
+      overflowContainer.querySelector('.page-chip')?.focus();
       actionEl.remove();
     }
     return;
@@ -1204,47 +1270,28 @@ async function handleAction(e, actionEl, action) {
     return;
   }
 
-  // ---- Close a single page (every open copy of this URL) ----
-  if (action === 'close-single-tab') {
-    e.stopPropagation(); // don't trigger parent chip's focus-tab
-    const tabUrl = actionEl.dataset.tabUrl;
-    if (!tabUrl) return;
-
-    const result = await undoController.close(getRealTabs().filter(tab => tab.url === tabUrl), { kind: 'single' });
-    await fetchOpenTabs();
-    if (result.closed === 0) return;
-
-    playCloseSound();
-    animateChipOut(actionEl.closest('.page-chip'), { confetti: true });
-    showToast(t('toast.tabClosed'), { undo: true });
-    return;
+  if (action === 'close-single-tab' || action === 'defer-single-tab') {
+    const copies = getRealTabs().filter(tab => tab.url === actionEl.dataset.tabUrl);
+    return copyPicker.start(actionEl, action === 'defer-single-tab', copies);
   }
 
-  // ---- Save a single tab for later (then close it) ----
-  if (action === 'defer-single-tab') {
-    e.stopPropagation();
-    const tabUrl   = actionEl.dataset.tabUrl;
-    const tabTitle = actionEl.dataset.tabTitle || tabUrl;
-    if (!tabUrl) return;
-
-    let saved;
+  if (action === 'delete-group' || action === 'remove-group-tab' || action === 'undo-deletion') {
     try {
-      saved = await saveTabForLater({ url: tabUrl, title: tabTitle });
-    } catch (err) {
-      console.error('[tab-out] Failed to save tab:', err);
-      showToast(t('toast.failedToSave'));
-      return;
+      if (action === 'undo-deletion') await undoStashDeletion();
+      else await deleteStash(actionEl, action === 'remove-group-tab');
+    } catch {
+      showToast(t('stash.error'));
     }
-
-    const result = await undoController.close(getRealTabs().filter(tab => tab.url === tabUrl), { kind: 'defer', deferredId: saved.id });
-    await fetchOpenTabs();
-    await renderDeferredColumn();
-    // Nothing closed (pinned or already gone): keep the row and the current toast.
-    if (result.closed === 0) return;
-    animateChipOut(actionEl.closest('.page-chip'));
-    showToast(t('toast.savedForLater'), { undo: true });
     return;
   }
+
+  if (action === 'collect-all-tabs') return collectAllTabs();
+  if (action === 'toggle-group') {
+    actionEl.closest('.tab-group-card')?.classList.toggle('expanded');
+    return;
+  }
+  if (action === 'restore-group') return restoreTabGroup(actionEl.dataset.groupId);
+  if (action === 'restore-group-tab') return restoreSingleGroupTab(actionEl.dataset.groupId, Number(actionEl.dataset.tabIdx));
 
   // ---- Check off a saved tab (moves it to archive) ----
   if (action === 'check-deferred') {
@@ -1288,24 +1335,24 @@ async function handleAction(e, actionEl, action) {
 
   // ---- Collect (OneTab) a domain group ----
   if (action === 'collect-domain-tabs') {
-    const domainGroup = findDomainGroup(actionEl.dataset.domainId);
+    const domainGroup = findDomainGroup(card);
     if (!domainGroup) return;
     const done = await collectTabs(domainGroup.tabs, { name: siteLabel(domainGroup) });
     if (!done) return;
 
-    await afterSiteClosed(card, domainGroup, done.result);
-    if (done.result.closed > 0) showToast(t('toast.collected', { n: done.record.tabs.length }), { undo: true });
+    await afterSiteClosed(domainGroup, done.result);
+    if (done.result.closed > 0) showToast(tPlural('toast.collectedOne', 'toast.collected', done.record.tabs.length), { undo: true });
     await renderTabGroups();
     return;
   }
 
   // ---- Close all tabs in a domain group ----
   if (action === 'close-domain-tabs') {
-    const group = findDomainGroup(actionEl.dataset.domainId);
+    const group = findDomainGroup(card);
     if (!group) return;
 
     const result = await undoController.close(group.tabs, { kind: 'domain' });
-    await afterSiteClosed(card, group, result);
+    await afterSiteClosed(group, result);
     if (result.closed === 0) return;
     showToast(tPlural('toast.closedFrom', 'toast.closedFromPlural', result.closed, { label: siteLabel(group) }), { undo: true });
     return;
@@ -1313,10 +1360,10 @@ async function handleAction(e, actionEl, action) {
 
   // ---- Close duplicates in one site, keep one copy ----
   if (action === 'dedup-keep-one') {
-    const group = findDomainGroup(actionEl.dataset.domainId);
+    const group = findDomainGroup(card);
     if (!group) return;
     const extra = new Set(duplicateTabIds(group.tabs));
-    await closeAndRerender(group.tabs.filter(tab => extra.has(tab.id)), { kind: 'dedup' }, t('toast.closedDupes'));
+    await closeAndRerender(group.tabs.filter(tab => extra.has(tab.id)), { kind: 'dedup' });
     return;
   }
 
@@ -1324,20 +1371,21 @@ async function handleAction(e, actionEl, action) {
   if (action === 'dedup-all') {
     const realTabs = getRealTabs();
     const extra = new Set(duplicateTabIds(realTabs));
-    await closeAndRerender(realTabs.filter(tab => extra.has(tab.id)), { kind: 'dedup' }, t('toast.closedDupes'));
+    await closeAndRerender(realTabs.filter(tab => extra.has(tab.id)), { kind: 'dedup' });
     return;
   }
 
-  // ---- Close ALL open tabs (every window; Tab Out itself stays) ----
+  // ---- Close ALL open tabs (every window; Tabode itself stays) ----
   if (action === 'close-all-open-tabs') {
     const realTabs = getRealTabs();
-    if (!(await confirmCloseAllOnce(realTabs.length))) return;
+    const closable = collectableTabs(realTabs).length;
+    if (!closable || !(await confirmCloseAllOnce(closable))) return;
 
     const result = await undoController.close(realTabs, { kind: 'all' });
     await fetchOpenTabs();
     if (result.closed === 0) return;
     playCloseSound();
-    if (result.skippedPinned > 0) {
+    if (getRealTabs().length) {
       await renderDashboard();
     } else {
       document.querySelectorAll('#openTabsMissions .mission-card').forEach(c => {
@@ -1348,7 +1396,7 @@ async function handleAction(e, actionEl, action) {
         animateCardOut(c);
       });
     }
-    showToast(t('toast.allClosed'), { undo: true });
+    showToast(tPlural('toast.closedOne', 'toast.closedMany', result.closed), { undo: true });
     return;
   }
 
@@ -1361,10 +1409,11 @@ async function handleAction(e, actionEl, action) {
     // Pages Chrome refused to reopen stay where they were saved.
     if (collectedId) await keepOnlyFailedInRecord(collectedId, result.failed);
     if (deferredId && result.failed.length === 0) await removeSavedTab(deferredId);
-    await renderDashboard();
+    if (result.meta.kind === 'domain') await renderOpenTabs();
+    else await renderDashboard();
     showToast(result.failed.length
       ? t('toast.undonePartial', { n: result.restored, failed: result.failed.length })
-      : t('toast.undone', { n: result.restored }));
+      : tPlural('toast.undoneOne', 'toast.undone', result.restored));
     return;
   }
 }
@@ -1407,7 +1456,7 @@ document.addEventListener('input', async (e) => {
     archiveList.innerHTML = results.map(item => renderArchiveItem(item)).join('')
       || `<div style="font-size:12px;color:var(--muted);padding:8px 0">${t('empty.noResults')}</div>`;
   } catch (err) {
-    console.warn('[tab-out] Archive search failed:', err);
+    console.warn('[Tabode] Archive search failed:', err);
   }
 });
 
@@ -1436,7 +1485,7 @@ async function collectAllTabs() {
 
   await fetchOpenTabs();
   playCloseSound();
-  if (done.result.skippedPinned > 0) {
+  if (getRealTabs().length) {
     await renderDashboard();
   } else {
     document.querySelectorAll('#openTabsMissions .mission-card').forEach(c => {
@@ -1448,7 +1497,7 @@ async function collectAllTabs() {
     });
   }
 
-  if (done.result.closed > 0) showToast(t('toast.collected', { n: done.record.tabs.length }), { undo: true });
+  if (done.result.closed > 0) showToast(tPlural('toast.collectedOne', 'toast.collected', done.record.tabs.length), { undo: true });
   await renderTabGroups();
 }
 
@@ -1477,14 +1526,59 @@ async function restoreTabGroup(groupId) {
   await collectedStore.replaceTabs(groupId, failed);
   showToast(failed.length
     ? t('toast.restorePartial', { n: opened, failed: failed.length })
-    : t('toast.restored', { n: opened }));
+    : tPlural('toast.restoredOne', 'toast.restored', opened));
   await renderDashboard();
 }
 
-async function deleteTabGroup(groupId) {
-  if (!(await collectedStore.remove(groupId))) return;
-  showToast(t('toast.groupDeleted'));
+// Stash deletions have their own short-lived undo, even after closing a tab.
+const deletionToast = document.getElementById('deletionToast');
+const deleteUndo = document.getElementById('deleteUndo');
+let deletionTimer;
+let deletedExpanded = false;
+let renderedStashes = new Map();
+
+function hideDeletion() {
+  clearTimeout(deletionTimer);
+  deletionToast.classList.remove('visible');
+  collectedStore.forgetDeletion();
+}
+
+async function deleteStash(button, single) {
+  const card = button.closest('.tab-group-card');
+  const group = renderedStashes.get(button.dataset.groupId);
+  const index = single ? Number(button.dataset.tabIdx) : null;
+  const expanded = card.classList.contains('expanded');
+  const keyboard = button.matches(':focus-visible');
+  if (!group || !await collectedStore.deleteSaved(group, index)) {
+    showToast(t('stash.conflict'));
+    await renderTabGroups();
+    return;
+  }
+  deletedExpanded = expanded;
+  document.getElementById('deletionText').textContent = single ? t('stash.deleted')
+    : tPlural('stash.deletedGroup', 'stash.deletedGroups', group.tabs.length);
+  deleteUndo.textContent = t('stash.undo');
+  deletionToast.classList.add('visible');
+  clearTimeout(deletionTimer);
+  deletionTimer = setTimeout(hideDeletion, 30000);
+  await renderTabGroups(single && group.tabs.length > 1 ? undefined : group.id);
+  if (keyboard) deleteUndo.focus({ preventScroll: true });
+}
+
+async function undoStashDeletion() {
+  const result = await collectedStore.undoDeletion();
+  if (result.status !== 'restored') {
+    if (result.status === 'expired') hideDeletion();
+    showToast(t(result.status === 'expired' ? 'toast.undoExpired' : 'stash.conflict'));
+    return;
+  }
+  const keyboard = deleteUndo.matches(':focus-visible');
+  hideDeletion();
   await renderTabGroups();
+  const card = document.querySelector(`#tabGroupsList [data-group-id="${CSS.escape(result.id)}"]`);
+  if (deletedExpanded) card?.classList.add('expanded');
+  if (keyboard) card?.querySelector('.tab-group-header')?.focus();
+  showToast(t('stash.back'));
 }
 
 async function restoreSingleGroupTab(groupId, tabIdx) {
@@ -1498,9 +1592,8 @@ async function restoreSingleGroupTab(groupId, tabIdx) {
   await renderDashboard();
 }
 
-async function renderTabGroupsInner() {
+async function renderTabGroupsInner(deletedId) {
   const column   = document.getElementById('tabGroupsColumn');
-  const listEl   = document.getElementById('tabGroupsList');
   const emptyEl  = document.getElementById('tabGroupsEmpty');
   const titleEl  = document.getElementById('tabGroupsTitle');
   const countEl  = document.getElementById('tabGroupsCount');
@@ -1513,115 +1606,82 @@ async function renderTabGroupsInner() {
 
   const groups = await collectedStore.list();
 
-  if (groups.length === 0) {
-    column.style.display = 'none';
-    return;
-  }
-
-  column.style.display = 'block';
-  if (countEl) countEl.textContent = t('tabGroups.tabCount', { n: groups.reduce((s, g) => s + g.tabs.length, 0) });
+  renderedStashes = new Map(groups.map(group => [group.id, group]));
+  const dayKey = group => JSON.stringify([group.name, new Date(group.savedAt).toDateString()]);
+  const counts = new Map();
+  for (const group of groups) counts.set(dayKey(group), (counts.get(dayKey(group)) || 0) + 1);
+  stashList.update(groups.map(group => counts.get(dayKey(group)) > 1
+    ? { ...group, preview: group.tabs[0]?.title || group.tabs[0]?.url } : group), deletedId);
+  column.style.display = groups.length ? 'block' : 'none';
+  if (countEl) countEl.textContent = tPlural('tabGroups.single', 'tabGroups.tabCount', groups.reduce((s, g) => s + g.tabs.length, 0));
   if (emptyEl) emptyEl.style.display = 'none';
+}
 
+function renderStashCard(group) {
   const locale = _currentLocale === 'zh-CN' ? 'zh-CN' : 'en-US';
-
-  listEl.innerHTML = groups.map(group => {
-    const groupId = escapeHtml(group.id);
-    // A named record shows only the day so its row stays on one line;
-    // an unnamed one is told apart by its time.
-    const savedAt = new Date(group.savedAt);
-    const day     = savedAt.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
-    const dayTime = savedAt.toLocaleDateString(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-    const heading = escapeHtml(group.name || dayTime);
-    const meta = t('tabGroups.tabCount', { n: group.tabs.length }) + (group.name ? ` · ${escapeHtml(day)}` : '');
-    const tabsHtml = group.tabs.map((tab, idx) => {
-      const icon = escapeHtml(faviconUrl(tab.url, chrome.runtime.id));
-      const safeTitle = escapeHtml(tab.title || tab.url || '');
-      return `<div class="tab-group-tab" data-action="restore-group-tab" data-group-id="${groupId}" data-tab-idx="${idx}" title="${safeTitle}">
-        <img class="tab-group-tab-favicon" src="${icon}" alt="">
-        <span class="tab-group-tab-title">${safeTitle}</span>
-        <button class="tab-group-tab-remove" data-action="remove-group-tab" data-group-id="${groupId}" data-tab-idx="${idx}">
-          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" /></svg>
-        </button>
-      </div>`;
-    }).join('');
-
-    return `<div class="tab-group-card" data-group-id="${groupId}">
-      <div class="tab-group-header" data-action="toggle-group" data-group-id="${groupId}">
-        <svg class="tab-group-chevron" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" /></svg>
-        <div class="tab-group-info">
-          <div class="tab-group-date">${heading}</div>
-          <div class="tab-group-count">${meta}</div>
-        </div>
-        <div class="tab-group-actions">
-          <button class="tab-group-action restore" data-action="restore-group" data-group-id="${groupId}">${t('tabGroups.restoreAll')}</button>
-          <button class="tab-group-action delete" data-action="delete-group" data-group-id="${groupId}">${t('tabGroups.delete')}</button>
-        </div>
-      </div>
-      <div class="tab-group-tabs">${tabsHtml}</div>
+  const groupId = escapeHtml(group.id);
+  // A named record shows only the day so its row stays on one line;
+  // an unnamed one is told apart by its time.
+  const savedAt = new Date(group.savedAt);
+  const day     = savedAt.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
+  const dayTime = savedAt.toLocaleDateString(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const heading = escapeHtml((group.name || dayTime) + (group.preview ? ' · ' + group.preview : ''));
+  const meta = tPlural('tabGroups.single', 'tabGroups.tabCount', group.tabs.length) + (group.name ? ` · ${escapeHtml(group.preview ? dayTime : day)}` : '');
+  const tabsHtml = group.tabs.map((tab, idx) => {
+    const icon = escapeHtml(faviconUrl(tab.url, chrome.runtime.id));
+    const safeTitle = escapeHtml(tab.title || tab.url || '');
+    return `<div class="tab-group-tab" data-action="restore-group-tab" data-group-id="${groupId}" data-tab-idx="${idx}" title="${safeTitle}">
+      <img class="tab-group-tab-favicon" src="${icon}" alt="">
+      <span class="tab-group-tab-title">${safeTitle}</span>
+      <button class="tab-group-tab-remove" aria-label="${t('stash.remove')} · ${safeTitle}" data-action="remove-group-tab" data-group-id="${groupId}" data-tab-idx="${idx}">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" /></svg>
+      </button>
     </div>`;
   }).join('');
 
-  listEl.querySelectorAll('.tab-group-tab-favicon').forEach(img => {
-    img.addEventListener('error', () => { img.style.display = 'none'; }, { once: true });
-  });
+  return `<div class="tab-group-card" data-group-id="${groupId}">
+    <div class="tab-group-header" tabindex="0" title="${heading}" data-action="toggle-group" data-group-id="${groupId}">
+      <svg class="tab-group-chevron" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" /></svg>
+      <div class="tab-group-info">
+        <div class="tab-group-date">${heading}</div>
+        <div class="tab-group-count">${meta}</div>
+      </div>
+      <div class="tab-group-actions">
+        <button class="tab-group-action restore" data-action="restore-group" data-group-id="${groupId}">${t('tabGroups.restoreAll')}</button>
+        <button class="tab-group-action delete" data-action="delete-group" data-group-id="${groupId}">${t('tabGroups.delete')}</button>
+      </div>
+    </div>
+    <div class="tab-group-tabs">${tabsHtml}</div>
+  </div>`;
 }
 
-async function renderTabGroups() {
-  await renderTabGroupsInner();
+async function renderTabGroups(deletedId) {
+  await renderTabGroupsInner(deletedId);
   updateSideColumn();
 }
 
-// ---- Stash event handlers ----
-document.addEventListener('click', async (e) => {
-  const actionEl = e.target.closest('[data-action]');
-  if (!actionEl) return;
-  const action = actionEl.dataset.action;
-
-  if (action === 'collect-all-tabs') {
-    await exclusive(action, collectAllTabs);
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  if (event.repeat && event.target.closest('#tabGroupsList, .toast-stack, #copyDialog')) {
+    event.preventDefault();
     return;
   }
-
-  if (action === 'toggle-group') {
-    const card = document.querySelector(`.tab-group-card[data-group-id="${CSS.escape(actionEl.dataset.groupId)}"]`);
-    if (card) card.classList.toggle('expanded');
-    return;
-  }
-
-  if (action === 'restore-group') {
-    e.stopPropagation();
-    await restoreTabGroup(actionEl.dataset.groupId);
-    return;
-  }
-
-  if (action === 'delete-group') {
-    e.stopPropagation();
-    await deleteTabGroup(actionEl.dataset.groupId);
-    return;
-  }
-
-  if (action === 'restore-group-tab') {
-    await restoreSingleGroupTab(actionEl.dataset.groupId, parseInt(actionEl.dataset.tabIdx, 10));
-    return;
-  }
-
-  if (action === 'remove-group-tab') {
-    e.stopPropagation();
-    await collectedStore.takeTab(actionEl.dataset.groupId, parseInt(actionEl.dataset.tabIdx, 10));
-    await renderTabGroups();
-    return;
+  if (event.target.matches('.tab-group-header')) {
+    event.preventDefault();
+    event.target.click();
   }
 });
-
 
 /* ----------------------------------------------------------------
    SHORTCUTS SIDEBAR
    Custom bookmarks stored in chrome.storage.local under "shortcuts".
-   Right-click context menu for edit/delete. Click "+" to add.
+   Drag to reorder. Right-click to move, edit or delete. Click "+" to add.
    ---------------------------------------------------------------- */
 
 let _shortcuts = [];
-let _ctxTargetId = null; // shortcut ID that the context menu is acting on
+let _ctxTarget = null;
+const shortcutList = document.getElementById('shortcutsList');
+const BACKUP_FILENAME = 'tabode.config';
 
 async function getShortcuts() {
   const { shortcuts = [] } = await chrome.storage.local.get('shortcuts');
@@ -1634,25 +1694,22 @@ async function saveShortcuts(list) {
 }
 
 function renderShortcuts() {
-  const listEl = document.getElementById('shortcutsList');
-  if (!listEl) return;
-
-  listEl.innerHTML = _shortcuts.map(sc => {
+  shortcutList.innerHTML = _shortcuts.map(sc => {
     let domain = '';
     try { domain = new URL(sc.url).hostname; } catch {}
     const letter = escapeHtml((sc.name || sc.url || '?').charAt(0));
     // Use Chrome's built-in favicon cache (works for intranet sites too)
     const chromeFavicon = `chrome-extension://${chrome.runtime.id}/_favicon/?pageUrl=${encodeURIComponent(sc.url)}&size=64`;
-    return `<a class="shortcut-item" href="${escapeHtml(sc.url)}" data-shortcut-id="${escapeHtml(sc.id)}" title="${escapeHtml(sc.name || '')}">
+    return `<a class="shortcut-item" draggable="true" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" href="${escapeHtml(sc.url)}" data-shortcut-id="${escapeHtml(sc.id)}" title="${escapeHtml(sc.name || '')}">
       <div class="shortcut-favicon">
-        <img src="${escapeHtml(chromeFavicon)}" data-letter="${letter}" alt="">
+        <img src="${escapeHtml(chromeFavicon)}" draggable="false" data-letter="${letter}" alt="">
       </div>
       <span class="shortcut-name">${escapeHtml(sc.name || domain || sc.url)}</span>
     </a>`;
   }).join('');
 
   // Fallback to letter on error (CSP blocks inline onerror)
-  listEl.querySelectorAll('.shortcut-favicon img').forEach(img => {
+  shortcutList.querySelectorAll('.shortcut-favicon img').forEach(img => {
     img.addEventListener('error', function() {
       const span = document.createElement('span');
       span.className = 'shortcut-favicon-letter';
@@ -1669,6 +1726,8 @@ async function initShortcuts() {
   // Localize static elements
   const addBtn = document.getElementById('shortcutAddBtn');
   if (addBtn) addBtn.title = t('shortcuts.add');
+  document.getElementById('ctxMoveUp').textContent = t('shortcuts.up');
+  document.getElementById('ctxMoveDown').textContent = t('shortcuts.down');
   const ctxEdit = document.getElementById('ctxEdit');
   if (ctxEdit) ctxEdit.textContent = t('shortcuts.edit');
   const ctxDelete = document.getElementById('ctxDelete');
@@ -1682,13 +1741,13 @@ async function initShortcuts() {
   const dialogSave = document.getElementById('dialogSave');
   if (dialogSave) dialogSave.textContent = t('shortcuts.save');
   const exportBtn = document.getElementById('shortcutExportBtn');
-  if (exportBtn) exportBtn.title = t('shortcuts.export');
+  if (exportBtn) exportBtn.title = t('shortcuts.export', { filename: BACKUP_FILENAME });
   const importBtn = document.getElementById('shortcutImportBtn');
   if (importBtn) importBtn.title = t('shortcuts.import');
 }
 
 /* ----------------------------------------------------------------
-   EXPORT / IMPORT  —  back up shortcuts + deferred to ~/.tab-out.config
+   EXPORT / IMPORT  —  back up shortcuts, saved tabs and stashed groups
    Chrome's sandbox can't write to arbitrary paths, so export is a
    download (lands in ~/Downloads) and import reads via <input type=file>.
    ---------------------------------------------------------------- */
@@ -1700,12 +1759,12 @@ async function exportConfig() {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'tab-out.config';
+  a.download = BACKUP_FILENAME;
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  showToast(t('toast.exported'));
+  showToast(t('toast.exported', { filename: BACKUP_FILENAME }));
 }
 
 // Accepts this version's export, the original fork's file and the v2.3 backup.
@@ -1786,9 +1845,102 @@ async function saveShortcutFromDialog() {
   closeShortcutDialog();
 }
 
+// Move the existing link so its favicon and keyboard focus survive the reorder.
+async function moveShortcut(item, target) {
+  const items = Array.from(shortcutList.children);
+  const from = items.indexOf(item);
+  const to = items.indexOf(target);
+  if (from < 0 || to < 0 || from === to) return;
+  const order = _shortcuts.slice();
+  const [moved] = order.splice(from, 1);
+  order.splice(to, 0, moved);
+  try {
+    await saveShortcuts(order);
+  } catch {
+    showToast(t('shortcuts.orderFailed'));
+    return;
+  }
+  shortcutList.insertBefore(item, from < to ? target.nextElementSibling : target);
+  item.focus({ preventScroll: true });
+  item.scrollIntoView({ block: 'nearest' });
+}
+
+function stepShortcut(item, down) {
+  const neighbor = down ? item.nextElementSibling : item.previousElementSibling;
+  if (neighbor) moveShortcut(item, neighbor);
+}
+
+shortcutList.addEventListener('keydown', e => {
+  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+  e.preventDefault();
+  stepShortcut(e.target, e.key === 'ArrowDown');
+});
+
+// Preview the insertion point without changing the list until the drop.
+const shortcutsSidebar = document.getElementById('shortcutsSidebar');
+let draggedShortcut = null;
+let dropTarget = null;
+
+function clearDropTarget() {
+  if (dropTarget) delete dropTarget.dataset.insert;
+  dropTarget = null;
+}
+
+function endShortcutDrag() {
+  clearDropTarget();
+  draggedShortcut?.classList.remove('dragging');
+  draggedShortcut = null;
+}
+
+shortcutList.addEventListener('dragstart', e => {
+  const item = e.target.closest('.shortcut-item');
+  if (!item) return;
+  hideCtxMenu();
+  draggedShortcut = item;
+  e.dataTransfer.clearData();
+  e.dataTransfer.setData('application/x-tab-out-shortcut', item.dataset.shortcutId);
+  e.dataTransfer.effectAllowed = 'move';
+  item.classList.add('dragging');
+});
+
+shortcutsSidebar.addEventListener('dragover', e => {
+  if (!draggedShortcut) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+  // Crossing the first third of a neighbor moves past it, even over its icon.
+  const source = draggedShortcut.getBoundingClientRect();
+  if (e.clientY >= source.top && e.clientY <= source.bottom) return clearDropTarget();
+  const down = e.clientY > source.bottom;
+  const items = Array.from(shortcutList.children);
+  const crossed = item => {
+    const rect = item.getBoundingClientRect();
+    return down ? e.clientY >= rect.top + rect.height / 3 : e.clientY <= rect.bottom - rect.height / 3;
+  };
+  const target = down ? items.findLast(crossed) : items.find(crossed);
+  if (target === dropTarget) return;
+  clearDropTarget();
+  if (!target || target === draggedShortcut) return;
+  dropTarget = target;
+  target.dataset.insert = down ? 'after' : 'before';
+});
+
+shortcutsSidebar.addEventListener('dragleave', e => {
+  if (!shortcutsSidebar.contains(e.relatedTarget)) clearDropTarget();
+});
+shortcutsSidebar.addEventListener('drop', e => {
+  if (!draggedShortcut) return;
+  e.preventDefault();
+  if (dropTarget) moveShortcut(draggedShortcut, dropTarget);
+  endShortcutDrag();
+});
+shortcutList.addEventListener('dragend', endShortcutDrag);
+
 // ---- Context menu ----
-function showCtxMenu(x, y, shortcutId) {
-  _ctxTargetId = shortcutId;
+function showCtxMenu(x, y, item) {
+  _ctxTarget = item;
+  document.getElementById('ctxMoveUp').disabled = !item.previousElementSibling;
+  document.getElementById('ctxMoveDown').disabled = !item.nextElementSibling;
   const menu = document.getElementById('shortcutCtxMenu');
   menu.style.display = 'block';
   menu.style.left = x + 'px';
@@ -1801,7 +1953,7 @@ function showCtxMenu(x, y, shortcutId) {
 
 function hideCtxMenu() {
   document.getElementById('shortcutCtxMenu').style.display = 'none';
-  _ctxTargetId = null;
+  _ctxTarget = null;
 }
 
 // ---- Event listeners for shortcuts ----
@@ -1811,7 +1963,7 @@ document.addEventListener('contextmenu', (e) => {
   const item = e.target.closest('.shortcut-item');
   if (!item) { hideCtxMenu(); return; }
   e.preventDefault();
-  showCtxMenu(e.clientX, e.clientY, item.dataset.shortcutId);
+  showCtxMenu(e.clientX, e.clientY, item);
 });
 
 // Click anywhere → hide context menu
@@ -1820,12 +1972,15 @@ document.addEventListener('click', (e) => {
   if (menu.style.display === 'none') return;
 
   const ctxAction = e.target.closest('[data-ctx-action]');
-  if (ctxAction) {
+  if (ctxAction && _ctxTarget) {
     const action = ctxAction.dataset.ctxAction;
-    if (action === 'edit' && _ctxTargetId) {
-      openShortcutDialog(_ctxTargetId);
-    } else if (action === 'delete' && _ctxTargetId) {
-      _shortcuts = _shortcuts.filter(s => s.id !== _ctxTargetId);
+    const id = _ctxTarget.dataset.shortcutId;
+    if (action === 'up' || action === 'down') {
+      stepShortcut(_ctxTarget, action === 'down');
+    } else if (action === 'edit' && id) {
+      openShortcutDialog(id);
+    } else if (action === 'delete' && id) {
+      _shortcuts = _shortcuts.filter(s => s.id !== id);
       saveShortcuts(_shortcuts);
       renderShortcuts();
     }
@@ -1887,7 +2042,10 @@ document.addEventListener('keydown', e => {
 // Re-fit card buttons when the grid resizes or the bundled fonts finish loading.
 if (typeof ResizeObserver !== 'undefined') {
   const missionsEl = document.getElementById('openTabsMissions');
-  if (missionsEl) new ResizeObserver(() => fitCardActions()).observe(missionsEl);
+  if (missionsEl) new ResizeObserver(() => {
+    siteList.resize();
+    fitCardActions();
+  }).observe(missionsEl);
 }
 document.fonts?.ready.then(() => fitCardActions());
 
@@ -1897,11 +2055,13 @@ const liveRefresh = createRefreshScheduler({
   render:   renderOpenTabs,
   isHidden: () => document.hidden,
   isBusy:   () => actionInProgress || Boolean(document.querySelector('#openTabsMissions .closing')),
-  onError:  err => console.warn('[tab-out] Live refresh failed:', err),
+  onError:  err => console.warn('[Tabode] Live refresh failed:', err),
 });
 chrome.tabs.onCreated.addListener(liveRefresh.request);
 chrome.tabs.onRemoved.addListener(liveRefresh.request);
 chrome.tabs.onReplaced.addListener(liveRefresh.request);
+chrome.tabs.onMoved.addListener(liveRefresh.request);
+chrome.tabs.onAttached.addListener(liveRefresh.request);
 chrome.tabs.onUpdated.addListener((_tabId, change) => {
   if ('url' in change || 'title' in change || 'pinned' in change) liveRefresh.request();
 });
@@ -2015,7 +2175,7 @@ function renderSearchItem(item, tokens) {
   if (item.kind === 'record') {
     return `<span class="search-record-icon">${ICONS.stash}</span>`
       + `<span class="search-title">${highlight(item.name, tokens)}</span>`
-      + `<span class="search-domain">${escapeHtml(t('tabGroups.tabCount', { n: item.count }))}</span>`
+      + `<span class="search-domain">${escapeHtml(tPlural('tabGroups.single', 'tabGroups.tabCount', item.count))}</span>`
       + searchMeta(searchDay(item.savedAt), t('search.actShow'));
   }
   const [meta, act] = {
@@ -2104,7 +2264,7 @@ async function refreshSearchHistory() {
     search.sources.history = [...search.recentHistory, ...found];
     renderSearch();
   } catch (err) {
-    console.warn('[tab-out] History search failed:', err);
+    console.warn('[Tabode] History search failed:', err);
   }
 }
 
@@ -2125,7 +2285,7 @@ async function openSearch() {
   try {
     await loadSearchSources();
   } catch (err) {
-    console.warn('[tab-out] Search could not load its sources:', err);
+    console.warn('[Tabode] Search could not load its sources:', err);
   }
   if (!search.open) return;
   renderSearch();
@@ -2195,7 +2355,7 @@ async function activateSearchRow(index) {
       await chrome.tabs.update(current.id, { url: item.url });
     }
   } catch (err) {
-    console.warn('[tab-out] Could not open search result:', err);
+    console.warn('[Tabode] Could not open search result:', err);
     showToast(t('toast.openFailed'));
   }
 }
@@ -2206,6 +2366,7 @@ searchEl('searchTrigger').addEventListener('click', () => openSearch());
 document.addEventListener('keydown', e => {
   if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || search.open) return;
   if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  if (document.getElementById('settingsDialog').open || document.getElementById('copyDialog').open) return;
   if (document.getElementById('shortcutDialogOverlay').style.display !== 'none') return;
   e.preventDefault();
   openSearch();
@@ -2242,9 +2403,10 @@ document.addEventListener('keydown', e => {
     e.stopPropagation();
     closeSearch();
   } else if (e.key === 'Tab') {
-    // Keep the keyboard inside the dialog: the input and, when shown, Turn on or Turn off.
+    // Keep the keyboard inside the dialog and skip hidden permission controls.
     e.preventDefault();
-    const stops = [searchEl('searchInput'), searchEl('searchGrantBtn'), searchEl('searchRevokeBtn')].filter(el => el.offsetParent !== null);
+    const stops = ['searchInput', 'searchGrantBtn', 'searchRevokeBtn']
+      .map(searchEl).filter(el => el.offsetParent !== null);
     const at = stops.indexOf(document.activeElement);
     stops[(at + (e.shiftKey ? -1 : 1) + stops.length) % stops.length]?.focus();
   }
@@ -2259,7 +2421,7 @@ searchEl('searchOverlay').addEventListener('click', e => {
   searchPressedOutside = false;
 });
 
-// A click anywhere in the panel but the box and its buttons keeps the keyboard in the box.
+// Clicking inert content keeps the keyboard in the search box.
 searchEl('searchPanel').addEventListener('mousedown', e => {
   if (!e.target.closest('input, button')) e.preventDefault();
 });
@@ -2281,7 +2443,7 @@ searchEl('searchGrantBtn').addEventListener('click', async () => {
   } catch (err) {
     // Chrome refused before asking, e.g. the page is newer than the loaded manifest
     // after an update that was not reloaded. Say so instead of doing nothing.
-    console.warn('[tab-out] Permission request failed:', err);
+    console.warn('[Tabode] Permission request failed:', err);
     error.textContent = t('search.grantFailed', { reason: String(err?.message || err).replace(/[.。]\s*$/, '') });
     error.hidden = false;
   }
@@ -2291,7 +2453,7 @@ searchEl('searchGrantBtn').addEventListener('click', async () => {
       await loadGrantedSources();
       search.granted = true;
     } catch (err) {
-      console.warn('[tab-out] Bookmarks and history could not be read:', err);
+      console.warn('[Tabode] Bookmarks and history could not be read:', err);
     }
     renderSearch();
     refreshSearchHistory();
@@ -2306,7 +2468,7 @@ searchEl('searchRevokeBtn').addEventListener('click', async () => {
   try {
     removed = await chrome.permissions.remove(SEARCH_PERMISSIONS);
   } catch (err) {
-    console.warn('[tab-out] Permission removal failed:', err);
+    console.warn('[Tabode] Permission removal failed:', err);
     error.textContent = t('search.revokeFailed', { reason: String(err?.message || err).replace(/[.。]\s*$/, '') });
     error.hidden = false;
   }
@@ -2325,9 +2487,9 @@ searchEl('searchRevokeBtn').addEventListener('click', async () => {
 /* ----------------------------------------------------------------
    INITIALIZE
    ---------------------------------------------------------------- */
-// Only the Tab Out document can identify itself inside an overridden New Tab.
+// Only the Tabode document can identify itself inside an overridden New Tab.
 chrome.runtime.sendMessage({ type: 'tab-out-home-ready' })
-  .catch(err => console.warn('[tab-out] Could not register this home tab:', err));
+  .catch(err => console.warn('[Tabode] Could not register this home tab:', err));
 initShortcuts();
 // The search shortcut (background.js) loads this page with ?search. Open search at once,
 // before the dashboard renders, so the first keystrokes land in the box; then drop the
@@ -2339,5 +2501,5 @@ if (new URLSearchParams(location.search).has('search')) {
 }
 // Copy the owner's v2.3 projects into stash records once, then render.
 migrateLegacy(chrome.storage.local)
-  .catch(err => console.warn('[tab-out] Migration skipped:', err))
+  .catch(err => console.warn('[Tabode] Migration skipped:', err))
   .finally(() => renderDashboard());

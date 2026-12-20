@@ -1,6 +1,6 @@
 {
-  "name": "tab-out",
-  "version": "3.0.0",
+  "name": "tabode",
+  "version": "3.2.0",
   "private": true,
   "engines": {
     "node": ">=22"
@@ -8,7 +8,7 @@
   "scripts": {
     "test": "node --test",
     "check": "node tools/check-javascript.mjs",
-    "package": "mkdir -p dist && cd extension && zip -qFSr ../dist/tab-out-3.0.0-store.zip . -x '*.DS_Store'",
+    "package": "mkdir -p dist && cd extension && zip -qFSr \"../dist/$npm_package_name-$npm_package_version-store.zip\" . -x '*.DS_Store'",
     "e2e:home": "node tools/run-chrome-e2e.mjs --home-only"
   }
 }
